@@ -149,14 +149,16 @@ const CASES = {
     // v0.11: ser visto com o item enche a barra (grave); o caso testa a missão, então o chefe fica fora de cena
     for (const b of g.bosses) b.ball.root.visible = false;
     const steps0 = M.steps().map((x) => x[1]).join(',');
-    const wrong = M.cands.find((i) => i !== M.keySpot);
+    // v0.12: o solo tem 1 chave (M.hide[0]); no multi são máx(2, N÷2), giradas juntas
+    const key = M.hide[0];
+    const wrong = M.cands.find((i) => i !== key);
     window.__go(M.spots[wrong].pos);
     M.hostAct(g.player, `m:empty${wrong}`);
-    window.__go(M.spots[M.keySpot].pos);
-    M.hostAct(g.player, `m:found${M.keySpot}`);
+    window.__go(M.spots[key].pos);
+    M.hostAct(g.player, `m:found${key}`);
     ev.push(`chave: etapa ${M.step}`);
     window.__go(M['drawer']);
-    M.hostAct(g.player, 'm:drawer');
+    M.hostAct(g.player, 'm:lock0');
     const opened = M.step === 1 && (M.flags & 16) > 0;
     window.step(0.6);
     const slid = g.office.bossDrawer.k > 0.8 && g.office.bossDrawer.gold.visible;
@@ -171,7 +173,7 @@ const CASES = {
     window.step(0.3);
     const gain = g.player.fun - fun0;
     ev.push(`escondeu: feita=${M.done}, +${gain.toFixed(1)} FUN (meta ${g.goal}); subtarefas no começo: ${steps0}`);
-    return { ok: M.done && opened && slid && gain >= g.goal * 0.6 && holding && steps0 === 'now,todo,todo', evidence: ev.join(' · ') };
+    return { ok: M.done && opened && slid && gain >= g.goal * 0.6 && holding && steps0 === 'now,todo,todo,todo', evidence: ev.join(' · ') };
   },
 
   flagrante: () => {
@@ -230,20 +232,23 @@ const CASES = {
   relogio: () => {
     const g = window.__day(1, 'relogio');
     const M = g.missions;
-    const it = g.items.get('banco');
+    // v0.12: um banquinho por relógio (banco0, banco1 com 4+ jogadores)
+    const C = M.clockSpots[0];
+    const it = g.items.get('banco0');
     window.__go(it.pos);
-    g.items.apply(g.player, 'pick', 'banco');
+    g.items.apply(g.player, 'pick', 'banco0');
     window.step(0.1);
     const s1 = M.step;
-    window.__go(M['clockSpot']);
-    M.hostAct(g.player, 'm:stool');
+    window.__go(C.at);
+    M.hostAct(g.player, 'm:stool0');
     const s2 = M.step;
     const d0 = g.duration;
-    M.hostAct(g.player, 'm:clock');
+    M.hostAct(g.player, 'm:clock0');
+    window.step(0.05);
     const d1 = g.duration;
-    g.items.apply(g.player, 'pick', 'banco');
-    window.__go(M['stoolHome']);
-    M.hostAct(g.player, 'm:return');
+    g.items.apply(g.player, 'pick', 'banco0');
+    window.__go(C.stoolHome);
+    M.hostAct(g.player, 'm:return0');
     window.step(0.2);
     return { ok: s1 === 1 && s2 === 2 && d0 - d1 === 30 && M.done, evidence: `etapas ${s1}→${s2}; expediente ${d0}→${d1} s; feita=${M.done}` };
   },
@@ -276,8 +281,8 @@ const CASES = {
   papel: () => {
     const g = window.__day(1, 'papel');
     const M = g.missions;
-    window.__go(M.spots[M.keySpot].pos);
-    M.hostAct(g.player, `m:found${M.keySpot}`);
+    window.__go(M.spots[M.hide[0]].pos);
+    M.hostAct(g.player, `m:found${M.hide[0]}`);
     window.__go(M['bossPc']);
     M.hostAct(g.player, 'm:pc');
     window.step(0.2);
@@ -359,7 +364,16 @@ const CASES = {
     const p = main.pos.clone().addScaledVector(main.forward(), 1.8);
     g.player.ball.setPos(p.x, p.z);
     g.startTalk(main);
+    // v0.12: o papo é um minigame de ritmo — acertar 3 vezes estica a conversa
+    const mg0 = g.minigame.kind;
     window.step(1);
+    const left1 = main.talkLeft;
+    // acerto estica, erro encurta
+    g['talkBeat'](true);
+    const hitOk = main.talkLeft > left1 + 1;
+    const l2 = main.talkLeft;
+    g['talkBeat'](false);
+    const missOk = main.talkLeft < l2 - 2;
     const talking = main.talkW === g.player;
     const pos0 = main.pos.clone();
     window.step(3);
@@ -369,7 +383,7 @@ const CASES = {
     const blindBehind = !main.sees(behind);
     g.player.ball.setPos(p.x + 6, p.z);
     window.step(0.5);
-    return { ok: bank === 16 && talking && still && blindBehind && !main.talkW, evidence: `8 acertos → ${bank} s; conversando=${talking}, parado=${still}, atrás livre=${blindBehind}, afastou → papo acabou=${!main.talkW}` };
+    return { ok: bank === 16 && mg0 === 'ritmo' && hitOk && missOk && talking && still && blindBehind && !main.talkW, evidence: `8 acertos → ${bank} s; painel ${mg0}, ${left1.toFixed(1)} s de papo depois de 1 s; acerto estica=${hitOk}, erro encurta=${missOk}; conversando=${talking}, parado=${still}, atrás livre=${blindBehind}, afastou → papo acabou=${!main.talkW}` };
   },
 
   vigilancia: () => {

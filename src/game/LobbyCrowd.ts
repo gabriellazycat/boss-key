@@ -83,11 +83,6 @@ export class LobbyCrowd {
     for (const e of this.list) if (e.ball.root.visible && this.root.visible) out.push(e.ball.pos);
   }
 
-  /** Corpos dos figurantes (o espelho da cabine recorta quem não aparece pela porta). */
-  roots(out: THREE.Object3D[]) {
-    for (const e of this.list) out.push(e.ball.root);
-  }
-
   /** Só roda com o térreo em cena; `evening` troca o elenco (de manhã chega gente, à noite sai). */
   update(dt: number, evening: boolean) {
     if (evening !== this.evening) {

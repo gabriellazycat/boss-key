@@ -75,14 +75,35 @@ const FinalShader = {
   `,
 };
 
-/** GTAO que ignora malhas marcadas com userData.noAO (feixes de luz, efeitos). */
+/**
+ * Raio (mundo) das malhas miúdas — canecas, mouses, olhos, botões: abaixo de `TINY_SHADOW` não projetam sombra e abaixo
+ * de `TINY_AO` ficam fora do passe de normais do AO. O quadro é limitado pelo número de desenhos, e são centenas delas
+ * em cada passe com quase nada de diferença na tela. Só folhas (uma malha com filhos pode carregar uma luz).
+ */
+const TINY_SHADOW = 0.15;
+const TINY_AO = 0.1;
+const tmpScale = new THREE.Vector3();
+function tinyRadius(o: THREE.Object3D) {
+  const m = o as THREE.Mesh;
+  if (o.userData.tinyR === undefined) {
+    if (!m.isMesh || (m as THREE.InstancedMesh).isInstancedMesh || (m as THREE.SkinnedMesh).isSkinnedMesh || o.children.length) o.userData.tinyR = Infinity;
+    else {
+      if (!m.geometry.boundingSphere) m.geometry.computeBoundingSphere();
+      o.getWorldScale(tmpScale);
+      o.userData.tinyR = m.geometry.boundingSphere!.radius * Math.max(Math.abs(tmpScale.x), Math.abs(tmpScale.y), Math.abs(tmpScale.z));
+    }
+  }
+  return o.userData.tinyR as number;
+}
+
+/** GTAO que ignora malhas marcadas com userData.noAO (feixes de luz, efeitos) e as miúdas. */
 class StylizedAO extends GTAOPass {
   private hidden: THREE.Object3D[] = [];
   render(renderer: THREE.WebGLRenderer, writeBuffer: THREE.WebGLRenderTarget, readBuffer: THREE.WebGLRenderTarget, deltaTime: number, maskActive: boolean) {
     this.hidden.length = 0;
     this.scene.traverse((o) => {
       const m = (o as THREE.Mesh).material as THREE.Material | undefined;
-      if (o.visible && (o.userData.noAO || (m && m.transparent && (o as THREE.Mesh).isMesh && m.blending === THREE.AdditiveBlending))) {
+      if (o.visible && (o.userData.noAO || tinyRadius(o) < TINY_AO || (m && m.transparent && (o as THREE.Mesh).isMesh && m.blending === THREE.AdditiveBlending))) {
         o.visible = false;
         this.hidden.push(o);
       }
@@ -105,6 +126,7 @@ export class Renderer {
   private video: Pick<Settings, 'renderScale' | 'aa' | 'shadows' | 'shadowRes' | 'ao' | 'bloom'> = { renderScale: 1, aa: 'msaa', shadows: true, shadowRes: 4096, ao: true, bloom: true };
   private readonly fxaa: FXAAPass;
   private readonly smaa: SMAAPass;
+  private frames = 0;
 
   constructor(canvas: HTMLCanvasElement) {
     this.renderer = new THREE.WebGLRenderer({ canvas, antialias: false, powerPreference: 'high-performance' });
@@ -113,6 +135,9 @@ export class Renderer {
     this.renderer.toneMappingExposure = 0.95;
     this.renderer.shadowMap.enabled = true;
     this.renderer.shadowMap.type = THREE.PCFSoftShadowMap;
+    // a sombra sai uma vez por quadro (render): sozinho, o three a refaz em cada passe que desenha a cena (o de normais
+    // do AO, o reflexo do espelho), e os ~600 objetos que projetam sombra eram desenhados de novo em cada um
+    this.renderer.shadowMap.autoUpdate = false;
     this.renderer.outputColorSpace = THREE.SRGBColorSpace;
     this.scene.background = new THREE.Color('#9fd3ff');
     // IBL suave: reflexos e preenchimento de luz mais ricos
@@ -209,6 +234,9 @@ export class Renderer {
       this.camera.updateProjectionMatrix();
     }
     this.u.uTime.value = time % 100;
+    // malhas novas (personagens do dia, objetos que aparecem) entram na regra das miúdas em até meio segundo
+    if (this.frames++ % 30 === 0) this.scene.traverse((o) => { if ((o as THREE.Mesh).isMesh && o.castShadow && tinyRadius(o) < TINY_SHADOW) o.castShadow = false; });
+    this.renderer.shadowMap.needsUpdate = true;
     this.composer.render();
   }
 }

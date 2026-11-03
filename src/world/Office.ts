@@ -101,7 +101,7 @@ export interface Bathroom {
   stallDoor: SwingDoor;
   /** Retângulo interno (mundo) para saber se a câmera está dentro. */
   box: AABB;
-  mirror: THREE.Object3D;
+  mirror: Reflector;
   light: THREE.PointLight;
 }
 
@@ -244,22 +244,8 @@ export class Office {
   private elevDoors!: [THREE.Group, THREE.Group];
   private elevFloor!: { canvas: HTMLCanvasElement; ctx: CanvasRenderingContext2D; tex: THREE.CanvasTexture; n: number; up: boolean; mat: THREE.Material };
   private elevPanel!: { canvas: HTMLCanvasElement; ctx: CanvasRenderingContext2D; tex: THREE.CanvasTexture; mat: THREE.Material };
-  elevMirror!: Reflector;
-  /** Espelho da cabine do térreo (só renderiza com a câmera lá dentro). */
-  lobbyMirror!: Reflector;
   /** Corpo do jogador: invisível para a câmera em 1ª pessoa, mas desenhado dentro dos espelhos. */
   reflectBody: THREE.Object3D | null = null;
-  /** Gente que anda (colegas, chefias, figurantes): o espelho da cabine só desenha quem aparece pelo vão da porta. */
-  mirrorPeople: THREE.Object3D[] = [];
-  /** Peças soltas do prédio com a esfera em volta (o centro relativo à posição, porque as dinâmicas se mexem). */
-  private doorCullList: { o: THREE.Object3D; off: THREE.Vector3; r: number }[] | null = null;
-  private readonly cull = {
-    eye: new THREE.Vector3(),
-    p: new THREE.Vector3(),
-    q: [0, 1, 2, 3].map(() => new THREE.Vector3()),
-    planes: [0, 1, 2, 3].map(() => new THREE.Plane()),
-    out: [] as THREE.Object3D[],
-  };
   /** Último "look" do dia (o Game usa para a grade de cor). */
   lastLook: ReturnType<typeof dayLook> | null = null;
   /** Onde um pombo arrulhou neste quadro (o Game toca o som). */
@@ -360,7 +346,6 @@ export class Office {
     for (const d of this.desks) dyn.push(d.chair, d.crumbs, d.puddle, d.screen);
     for (const r of this.raceChairs) dyn.push(r.group);
     for (const b of this.baths) dyn.push(b.door.group, b.stallDoor.group, b.mirror);
-    dyn.push(this.elevMirror, this.lobbyMirror);
     for (const o of dyn) o.userData.dynamic = true;
   }
 
@@ -806,82 +791,19 @@ export class Office {
 
   /**
    * Liga o corpo do jogador só durante o desenho do reflexo do espelho. O reflexo sai uma vez por quadro: o GTAO desenha
-   * a cena de novo (normais) e, sem a trava, refazia o reflexo inteiro a cada passe. `userData.every` = de quantos em
-   * quantos quadros (o da cabine visto do hall: o reflexo enxerga o saguão todo, ~1500 desenhos, e de longe não se nota).
+   * a cena de novo (normais) e, sem a trava, refazia o reflexo inteiro a cada passe.
    */
   private showBodyIn(mirror: Reflector) {
     const orig = mirror.onBeforeRender as (...a: unknown[]) => void;
-    let drawn = -1e9;
+    let drawn = -1;
     mirror.onBeforeRender = (...a: unknown[]) => {
-      if (this.frame - drawn < ((mirror.userData.every as number) || 1)) return;
+      if (drawn === this.frame) return;
       drawn = this.frame;
       const body = this.reflectBody;
       if (body) body.visible = true;
-      const cam = a[2] as THREE.Camera;
-      const hide = mirror.userData.cabinDz !== undefined && mirror.userData.every === 1 ? this.outsideDoorView(mirror, cam) : [];
-      for (const o of hide) o.visible = false;
       orig.apply(mirror, a);
-      for (const o of hide) o.visible = true;
       if (body) body.visible = false;
     };
-  }
-
-  /**
-   * Com a câmera dentro da cabine, o espelho do fundo só enxerga o lado de fora pelo vão da porta, mas o desenho não sabe
-   * que as paredes tapam o resto (refazia o hall inteiro: ~700 desenhos a mais). Devolve o que está todo do lado de fora
-   * e fora da pirâmide "olho refletido → vão da porta"; esses somem só durante o reflexo.
-   */
-  private outsideDoorView(mirror: THREE.Object3D, cam: THREE.Camera) {
-    const t = this.cull;
-    t.out.length = 0;
-    const dz = mirror.userData.cabinDz as number;
-    const doorZ = W(0, dz + ELEV_F).z;
-    cam.getWorldPosition(t.eye);
-    t.eye.z = 2 * mirror.getWorldPosition(t.p).z - t.eye.z;
-    const [x0, x1] = [W(14.12, 0).x, W(15.88, 0).x];
-    const [a, b, c, d] = t.q;
-    a.set(x0, 0, doorZ);
-    b.set(x1, 0, doorZ);
-    c.set(x1, 2.3, doorZ);
-    d.set(x0, 2.3, doorZ);
-    // um ponto além do vão, no meio: dentro dos quatro planos
-    const inner = t.p.set((x0 + x1) / 2, 1.15, doorZ).sub(t.eye).multiplyScalar(2).add(t.eye);
-    const edges = [[a, b], [b, c], [c, d], [d, a]];
-    edges.forEach(([u, v], i) => {
-      const pl = t.planes[i].setFromCoplanarPoints(t.eye, u, v);
-      if (pl.distanceToPoint(inner) < 0) pl.negate();
-    });
-    const seen = (center: THREE.Vector3, r: number) => center.z - r <= doorZ || t.planes.every((pl) => pl.distanceToPoint(center) >= -r);
-    if (!this.doorCullList) {
-      // só as peças soltas: o estático já foi mesclado em blocos do tamanho do prédio (esses ficam)
-      this.doorCullList = [];
-      const box = new THREE.Box3();
-      const sph = new THREE.Sphere();
-      for (const o of this.root.children) {
-        if (o === this.elevMirror.parent || o === this.lobbyMirror.parent) continue;
-        box.setFromObject(o);
-        if (box.isEmpty()) continue;
-        box.getBoundingSphere(sph);
-        if (sph.radius > 12) continue;
-        // nada com luz dentro: esconder luz muda a contagem de luzes do reflexo e recompila os shaders (trava a tela)
-        let lit = false;
-        o.traverse((c) => (lit ||= (c as THREE.Light).isLight === true));
-        if (lit) continue;
-        this.doorCullList.push({ o, off: sph.center.clone().sub(o.getWorldPosition(new THREE.Vector3())), r: sph.radius });
-      }
-    }
-    const ctr = new THREE.Vector3();
-    for (const { o, off, r } of this.doorCullList) {
-      if (!o.visible) continue;
-      o.getWorldPosition(ctr).add(off);
-      if (!seen(ctr, r)) t.out.push(o);
-    }
-    for (const o of this.mirrorPeople) {
-      if (!o.visible) continue;
-      o.getWorldPosition(ctr).y += 0.8;
-      if (!seen(ctr, 1.1)) t.out.push(o);
-    }
-    return t.out;
   }
 
   /** Portas abrem quando o jogador chega perto; o espelho só renderiza com a câmera lá dentro. */
@@ -1726,14 +1648,6 @@ export class Office {
       const l = add(new THREE.PointLight('#fff1d6', top ? 3.2 : 4.3, 6, 1.6), 15, 2.6, z) as THREE.PointLight;
       if (!top) this.lobbyCabinLights.push(l);
     }
-    // espelho no fundo (só renderiza com a câmera dentro, como o do banheiro)
-    const mirror = new Reflector(new THREE.PlaneGeometry(2.6, 1.3), { textureWidth: 640, textureHeight: 320, color: 0xd8dde2, clipBias: 0.003 });
-    mirror.visible = false;
-    this.showBodyIn(mirror);
-    add(mirror, 15, 1.65, 0.13);
-    mirror.userData.cabinDz = dz;
-    if (top) this.elevMirror = mirror;
-    else this.lobbyMirror = mirror;
     // painel do dia (parede oeste de dentro) e display de andar: a mesma textura nas duas cabines
     if (top) {
       const pc = document.createElement('canvas');
@@ -2523,17 +2437,6 @@ export class Office {
   /** Quanto as portas de cada cabine estão abertas (0–1). */
   get elevDoorOpen() {
     return this.elevDoorK;
-  }
-
-  /**
-   * O espelho do fundo da cabine aparece para quem está dentro ou olhando pela porta aberta (até ~9 m na frente dela);
-   * longe dali não renderiza, porque o reflexo redesenha a cena inteira.
-   */
-  cabinMirrorVisible(mirror: THREE.Object3D, eye: THREE.Vector3, dz: number, doorK: number) {
-    const inside = eye.z < W(0, dz + ELEV_F).z;
-    mirror.userData.every = inside ? 1 : 4;
-    if (inside) return eye.z > W(0, dz + 0.1).z && eye.x > W(13.1, 0).x && eye.x < W(16.9, 0).x;
-    return doorK > 0.02 && eye.z < W(0, dz + ELEV_F + 9).z && eye.x > W(9, 0).x && eye.x < W(21, 0).x;
   }
 
   /** O ponto (mundo) está dentro da cabine? */

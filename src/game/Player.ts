@@ -50,6 +50,10 @@ export interface Interactable {
   needView?: boolean;
   /** Prioridade extra na escolha (telefone tocando ganha da cadeira). */
   prio?: number;
+  /** Minigame largado no meio (Q, perseguição): o que acontece (ex.: pôster fica torto). */
+  cancel?: () => void;
+  /** Missão do time (v0.12): começar aqui põe o seu nome nesta frente. */
+  claim?: string;
 }
 
 interface Paper {
@@ -984,12 +988,13 @@ export class Player {
       const b = best;
       this.workPanel = b.id.startsWith('w-');
       this.panelId = b.id;
+      if (b.claim) g.missions.claim(b.claim);
       if (b.mg)
         g.minigame.start({
           ...b.mg,
           onDone: (r) => b.act(r),
-          // largar o pôster no meio deixa torto (evidência)
-          onCancel: () => b.id.startsWith('m-poster') && g.missions.posterCancelled(Number(b.id.slice(8))),
+          // largar no meio: cada interação diz o que acontece (o pôster fica torto, quem segurava solta)
+          onCancel: () => b.cancel?.(),
         });
       else b.act();
       if (this.mode !== 'walk') return;

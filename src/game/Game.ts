@@ -49,6 +49,25 @@ export const SUS_SOURCE_LABEL: Record<SusSource, string> = {
   fixa: 'tarefa fixa sem a cota',
 };
 
+/**
+ * Punição com explicação (v0.12): para cada motivo de Suspeita, o que teria evitado. Casa por palavras do motivo
+ * ("com o item dele na mão", "pôster torto", "mesa vazia"...); o primeiro que bate vale.
+ */
+const TIPS: [RegExp, string][] = [
+  [/aquário|item|grampeador|banquinho|salgadinho|saco/i, 'passe o item a um colega (botão direito) ou peça para alguém enrolar o chefe no papo'],
+  [/pôster|torto/i, 'não largue o pôster no meio: termine ou peça para a dupla segurar'],
+  [/mesa vazia|cadeira|ausente|sumiu/i, 'pendure um casaco do cabideiro na cadeira antes de sair'],
+  [/jogo|tela|aberto|ball ops|vídeo|pesca/i, '<kbd>ESPAÇO</kbd> esconde o jogo quando ele vier (a seta mostra de onde)'],
+  [/barulho|ouviu|crunch|splash|derram|nhec|chave|gaveta/i, 'faça devagar e longe dele — o 🔊 no post-it avisa o que faz barulho'],
+  [/tarefa|telefone|ligação/i, 'entregue as tarefas do chefe: cada uma baixa a Suspeita'],
+  [/papo|ritmo/i, 'no papo, erre menos: cada erro encurta a conversa e sobe a Suspeita'],
+  [/abate|arena/i, 'esconda a tela mais cedo ou longe dos inimigos: o boneco fica parado'],
+  [/fugiu|persegu|correu/i, 'saia da vista dele: sua mesa ou o banheiro'],
+];
+function tipFor(text: string) {
+  return TIPS.find(([re]) => re.test(text))?.[1] ?? 'fique fora da visão dele: o 👁 avisa quando ele te vê e a seta mostra de onde ele vem';
+}
+
 export interface DayResult {
   day: number;
   /** FUN do dia (0 no placar se foi demitido) e o total da run depois deste dia. */
@@ -445,7 +464,14 @@ export class Game {
     }
   }
 
-  /** E perto de uma chefia: puxa conversa e gasta o banco (ela para, virada para você). */
+  /** Chefia com quem você está conversando (o minigame de ritmo fica aberto enquanto durar). */
+  private talkWith: Boss | null = null;
+  private talkT0 = 0;
+
+  /**
+   * E perto de uma chefia: puxa conversa e gasta o banco (ela para, virada para você). v0.12: o papo é um minigame de
+   * ritmo — cada acerto estica a conversa, cada erro encurta (e dá Suspeita); o time vê a barra em cima dele.
+   */
   startTalk(b: Boss) {
     const secs = Math.floor(this.talkBank);
     if (secs < PAPO.min) return;
@@ -455,17 +481,174 @@ export class Game {
       b.talk(this.player, secs);
       if (!b.out) this.holdBoss(secs);
     } else this.net?.act(`p:${b.kind}:${secs}`);
-    this.hud.toastWorld(`💬 papo com o chefe: ${secs} s — os colegas atrás dele estão livres`);
+    this.talkWith = b;
+    this.talkT0 = this.time;
+    this.minigame.start({
+      kind: 'ritmo',
+      title: '💬 Papo com o chefe',
+      hint: 'acerte no ritmo para enrolar',
+      opts: { endless: true, onHit: () => this.talkBeat(true), onMiss: () => this.talkBeat(false), left: () => b.talkLeft, max: () => Math.max(b.netTalk?.max ?? b.talkMax, 1) },
+      onDone: () => this.leaveTalk(),
+      onCancel: () => this.leaveTalk(),
+    });
+    this.hud.toastWorld(`💬 papo com o chefe: ${secs} s — acerte no ritmo para enrolar mais`);
   }
 
-  /** Host: um convidado puxou papo. */
-  netTalk(w: Worker, kind: string, secs: number) {
+  /** Um acerto (estica) ou erro (encurta e dá Suspeita) no papo. */
+  private talkBeat(hit: boolean) {
+    const b = this.talkWith;
+    if (!b) return;
+    const d = hit ? PAPO.hitAdd : -PAPO.missCut;
+    if (!hit) this.addSus(this.player, PAPO.talkMissSus * this.mul, 'erro', 'papo sem graça');
+    if (this.auth) {
+      b.extendTalk(d, PAPO.max);
+      if (hit && !b.out) this.holdBoss(b.talkLeft);
+    } else this.net?.act(`p:${b.kind}:${hit ? '+' : ''}${d}`);
+  }
+
+  /** Saiu do papo (Q, acabou o tempo, foi perseguido): ele volta ao que fazia. */
+  private leaveTalk() {
+    const b = this.talkWith;
+    this.talkWith = null;
+    if (!b) return;
+    if (this.auth) {
+      if (b.talkW === this.player) b.endTalk();
+    } else this.net?.act(`p:${b.kind}:end`);
+  }
+
+  /** O papo acabou do lado do chefe (tempo zerado, ele saiu): fecha o minigame. */
+  private tickTalk() {
+    const b = this.talkWith;
+    if (!b) return;
+    // o convidado espera o snapshot confirmar o papo antes de concluir que acabou
+    const mine = b.talker === this.player && b.talkLeft > 0;
+    if (!mine && this.time - this.talkT0 > (this.auth ? 0.1 : 1.2)) {
+      this.talkWith = null;
+      if (this.minigame.open && this.minigame.kind === 'ritmo') this.minigame.close(false);
+    }
+  }
+
+  /** Host: um convidado puxou papo ("12"), acertou/errou no ritmo ("+1.5" / "-2.5") ou saiu ("end"). */
+  netTalk(w: Worker, kind: string, arg: string) {
     const b = this.bosses.find((x) => x.kind === kind && x.ball.root.visible);
+    if (!b) return;
+    if (arg === 'end') {
+      if (b.talkW === w) b.endTalk();
+      return;
+    }
+    if (arg.startsWith('+') || arg.startsWith('-')) {
+      if (b.talkW !== w) return;
+      const d = Number(arg) || 0;
+      b.extendTalk(d, PAPO.max);
+      if (d > 0 && !b.out) this.holdBoss(b.talkLeft);
+      return;
+    }
+    const secs = Number(arg) || 0;
     // a posição do convidado chega com atraso (rede): folga de 2 m
-    if (!b || w.ball.pos.distanceTo(b.pos) > PAPO.range + 2) return;
+    if (w.ball.pos.distanceTo(b.pos) > PAPO.range + 2) return;
     b.talk(w, Math.min(PAPO.max, secs));
     if (!b.out) this.holdBoss(secs);
   }
+
+  // ------------------------------------------------------------------ entender o perigo (v0.12)
+  /** Aviso para o time todo (a missão voltou uma etapa e o porquê). O host repassa para os convidados. */
+  teamNote(a: string, s: string, broadcast: boolean) {
+    if (broadcast && this.auth) this.net?.team(a, s);
+    this.hud.popup('warn', a, s);
+    this.audio.play('warn', 0.6);
+  }
+
+  /** O que causou: cartão "o que te pegou + o que teria evitado" (o remoto recebe como aviso). */
+  punishFor(w: Worker, what: string, why: string) {
+    const tip = tipFor(`${what} ${why}`);
+    if (w.isPlayer) this.hud.punish(what, why, tip);
+    else this.net?.pop(w, 'warn', what, `${why} · 💡 ${tip}`);
+  }
+
+  /** Motivos de Suspeita dos últimos segundos (o cartão da demissão diz o que mais pesou). */
+  private susWhy: { reason: string; n: number; t: number }[] = [];
+
+  /** Ouviu você: até quando o ouvido fica aceso. */
+  private earT = 0;
+
+  /** Olho, ouvido e seta (durante) — o jogador sabe por que a barra sobe enquanto ela sobe. */
+  private updateDanger(realDt: number) {
+    const p = this.player;
+    this.earT = Math.max(0, this.earT - realDt);
+    if (p.fired || this.phase !== 'play' || this.pc.mode === 'ghost') return this.hud.danger(0, false, null);
+    const head = p.ball.headWorld();
+    let eye = 0;
+    let near: Boss | null = null;
+    let nd = 1e9;
+    for (const b of this.bosses) {
+      if (!b.ball.root.visible || b.blind || !b.out) continue;
+      if (b.sees(head)) eye = 1;
+      else if (b.sees(head, B.BOSS_VISION_RANGE * 1.35, B.BOSS_VISION_DEG + 40)) eye = Math.max(eye, 0.45);
+      const d = b.pos.distanceTo(p.ball.pos);
+      if (d < nd) {
+        nd = d;
+        near = b;
+      }
+    }
+    // seta: a chefia mais perto (até 16 m) que está fora da tela, ou vindo atrás de você
+    let arrow: { ang: number; hot: boolean } | null = null;
+    if (near && nd < 16) {
+      const v = near.ball.headWorld().project(this.r.camera);
+      const off = v.z >= 1 || Math.abs(v.x) > 0.9 || Math.abs(v.y) > 0.9;
+      if (off) {
+        // atrás da câmera a projeção inverte: espelha para a seta apontar para o lado certo
+        const sx = v.z >= 1 ? -v.x : v.x;
+        const sy = v.z >= 1 ? -v.y : v.y;
+        arrow = { ang: Math.atan2(-sy, sx), hot: nd < 8 || near.state === 'chase' };
+      }
+    }
+    this.hud.danger(eye, this.earT > 0, arrow);
+  }
+
+  /** Você fez barulho e uma chefia ouviu (o ouvido acende). */
+  private heardMe() {
+    this.earT = 1.4;
+  }
+
+  /** Post-it do canto (v0.12): a missão do time e a SUA próxima ação; quem segura o chefe no papo; de quem você depende. */
+  private updateNote() {
+    const M = this.missions;
+    const p = this.player;
+    if (p.fired || this.phase !== 'play') return this.hud.note(null);
+    const S = M.spec;
+    const head = `${S.icon} ${S.name.toUpperCase()}${this.net ? ' · TIME' : ''}`;
+    // papo em andamento (de qualquer um): a barra que o time vê
+    const talkers = this.bosses.filter((b) => b.ball.root.visible && b.talker && b.talkLeft > 0);
+    const talk = talkers.map((b) => {
+      const max = Math.max(1, b.netTalk?.max ?? b.talkMax);
+      const f = Math.max(0, Math.min(1, b.talkLeft / max));
+      return `<div class="mn-talk">💬 <b>${M.who(b.talker)}</b> segura o ${BOSS_NAME[b.kind].toLowerCase()} <span class="tbar"><i style="width:${Math.round(f * 100)}%"></i></span></div>`;
+    });
+    if (M.done) return this.hud.note(head, '✅ <b>missão do dia feita!</b>', [], talk);
+    const fronts = M.fronts().filter((f) => !f.only || f.only === p);
+    const at = p.ball.pos;
+    const dist = (f: { pos: THREE.Vector3 | null }) => (f.pos ? at.distanceTo(f.pos) : 0);
+    const risk = (f: { risk: string[] }) => f.risk.map((r) => `<i class="risk">${r === 'eye' ? '👁' : '🔊'}</i>`).join('');
+    const mine = fronts.filter((f) => f.owner === p).sort((a, b) => dist(a) - dist(b));
+    const free = fronts.filter((f) => !f.owner).sort((a, b) => dist(a) - dist(b));
+    let action: string;
+    if (mine.length) action = `▸ <b>${mine[0].action}</b> ${risk(mine[0])}`;
+    else if (free.length) action = `▸ <b>${free[0].action}</b> ${risk(free[0])}${free.length > 1 ? ` <small>+${free.length - 1} livre${free.length > 2 ? 's' : ''}</small>` : ''}`;
+    else if (this.talkBank >= PAPO.min && !talkers.length && this.net) action = '▸ <b>Enrole o chefe no papo</b> <small>(E perto dele)</small>';
+    else if (fronts.length) action = `▸ <b>Ajude: ${fronts[0].action}</b> <small>(${M.who(fronts[0].owner)})</small>`;
+    else action = '▸ <b>Volte à cota</b> <small>(o trabalho vira papo com o chefe)</small>';
+    this.hud.note(head, action, M.deps(), talk);
+  }
+
+  /** Multi: este jogador está na arena do campeonato agora (manda o estado da arena há menos de 1,5 s)? */
+  inArena(w: Worker) {
+    if (w.isPlayer) return this.time - this.arenaMeT < 1.5;
+    const peer = this.net?.peerOf(w);
+    const a = peer ? this.arenaPeers.get(peer) : null;
+    return !!a && this.time - a.t < 1.5;
+  }
+  /** Última vez que a sua arena mandou estado (você está nela). */
+  private arenaMeT = -99;
 
   /** Curva da run: multiplica toda Suspeita de hoje. */
   get mul() {
@@ -718,6 +901,9 @@ export class Game {
     this.dayVd = 0;
     this.talkBank = 0;
     this.talkBar = 0;
+    this.talkWith = null;
+    this.susWhy = [];
+    this.earT = 0;
     this.susLog = {};
     this.susRecent = {};
     this.tipIdx = 0;
@@ -839,7 +1025,6 @@ export class Game {
     const o = this.office;
     this.phase = 'lobby';
     this.lobbyRide = -1;
-    this.teamWait = 0;
     o.lobby.open = 1;
     o.elevatorOpen = 0;
     // na sala cada um entra pela porta no seu lugar (todos no mesmo ponto se empurravam: um levava o outro até a cabine)
@@ -857,43 +1042,54 @@ export class Game {
     this.audio.startMusic('elevator');
     this.hud.elevator(true);
     this.hud.say('', null);
-    // o elenco do dia já está na cabine: compila agora (o espelho da cabine mostra todo mundo na subida)
+    // o elenco do dia já está na cabine: compila agora (a porta abre para o escritório inteiro)
     this.warmShaders();
   }
 
   /**
-   * Pré-compila os shaders da cena para a tela e para o reflexo dos espelhos (alvo linear, sem tone mapping: outra
-   * variante de cada material). Sem a segunda, o primeiro quadro em que algo aparecia no espelho da cabine travava
-   * a tela por segundos, justo na subida. Assíncrono: o driver compila em paralelo enquanto você anda no saguão.
+   * Pré-compila os shaders da cena para a tela e para o reflexo dos espelhos do banheiro (alvo linear, sem tone mapping:
+   * outra variante de cada material). Sem a segunda, o primeiro quadro em que algo aparecia no espelho travava a tela
+   * por segundos. Assíncrono: o driver compila em paralelo enquanto você anda.
    */
   private warmShaders() {
     const { renderer, scene, camera } = this.r;
     const prev = renderer.getRenderTarget();
-    renderer.setRenderTarget(this.office.elevMirror.getRenderTarget());
+    renderer.setRenderTarget(this.office.baths[0].mirror.getRenderTarget());
     void renderer.compileAsync(scene, camera);
     renderer.setRenderTarget(prev);
     void renderer.compileAsync(scene, camera);
   }
 
   /**
-   * A porta da cabine do térreo fecha e, em 1,1 s, sobe. Na sala quem decide é o host (todos dentro, ou depois de
-   * `ELEVATOR.teamWait` s): quem ficou de fora "segura a porta" e entra junto — ninguém sobe sozinho.
+   * A porta da cabine do térreo fecha e, em 1,1 s, sobe. Na sala só fecha quando todo o time está dentro e marcou
+   * PRONTO (o host conta e manda): sem fallback de tempo.
    */
   private startRide() {
     if (this.lobbyRide >= 0) return;
-    const o = this.office;
     this.lobbyRide = 1.1;
-    o.lobby.open = 0;
+    this.netCount = -1;
+    this.office.lobby.open = 0;
     this.audio.play('ding', 0.6);
-    if (this.net && !o.inLobbyCabin(this.player.ball.pos)) {
-      this.pc.placeAt(this.elevSpot().clone().add(new THREE.Vector3(0, 0, LOBBY_DZ)), Math.PI);
-      this.subtitle('[o time segurou a porta para você]');
-    }
     this.net?.flow('ride');
   }
 
-  /** Quanto tempo (s) a cabine já espera quem falta (hall e 18h, só na sala). */
-  private teamWait = 0;
+  /**
+   * Sala: a contagem do PRONTO (o host manda) e, no fim dela, a porta fecha — `go` leva o time para o próximo trecho.
+   * Não há fallback de tempo: quem não entrou e marcou pronto segura a porta.
+   */
+  private tripCountdown(realDt: number, go: () => void) {
+    if (this.netCount <= 0) return;
+    this.netCount = Math.max(0, this.netCount - realDt);
+    if (this.netCount === 0 && this.net?.isHost) go();
+  }
+
+  /** Trajeto em que a sala marca PRONTO: subir (no térreo, antes da porta), abrir (no 12º) e descer (18h). */
+  readyTripOpen() {
+    if (this.phase === 'lobby') return this.lobbyRide < 0;
+    if (this.phase === 'elevator') return true;
+    if (this.phase === 'leaving') return this.leaveStage < 2;
+    return false;
+  }
 
   /** A porta da cabine de baixo fechou: sobe (mesmo lugar na cabine de cima) e começa o elevador com o chefe. */
   private rideUp() {
@@ -904,7 +1100,7 @@ export class Game {
 
   /**
    * As duas cabines são a mesma, em dois lugares: quem está dentro de uma (`inside`) muda para a outra somando `dz`
-   * (planta) — jogador, câmera, colegas e chefias, cada um na mesma pose. Quem ficou fora some (foi de escada).
+   * (planta) — jogador, câmera, colegas e chefias, cada um na mesma pose. Quem ficou fora não se mexe (fica no andar).
    */
   private shiftCabin(dz: number, inside: (p: THREE.Vector3) => boolean) {
     this.player.ball.pos.z += dz;
@@ -914,7 +1110,7 @@ export class Game {
       if (inside(w.ball.pos)) {
         w.ball.pos.z += dz;
         for (const q of w.botPath) q.z += dz;
-      } else if (dz < 0) w.ball.root.visible = false;
+      }
     }
     for (const b of [this.chefe, this.x9, this.dono])
       if (b.ball.root.visible && inside(b.ball.pos)) b.ball.pos.z += dz;
@@ -946,7 +1142,6 @@ export class Game {
     this.phase = 'leaving';
     this.leaveStage = 0;
     this.leaveT = 0;
-    this.teamWait = 0;
     this.tasks.closePicker();
     this.pc.dropCarry();
     this.distract.resetDay();
@@ -989,12 +1184,10 @@ export class Game {
     this.separateBalls();
     const inside = o.inElevator(p.ball.pos);
     this.leaveT += realDt;
-    // sala: a porta fecha e a cabine desce quando o time inteiro está dentro (ou depois de esperar quem falta)
-    if (this.net?.isHost && this.leaveStage < 2) {
-      const team = this.team;
-      const n = team.filter((w) => o.inElevator(w.ball.pos)).length;
-      if (n > 0) this.teamWait += realDt;
-      if ((n === team.length && this.teamWait > 1.4) || this.teamWait > ELEVATOR.teamWait) this.startDown();
+    // sala: a porta fecha e a cabine desce quando o time inteiro está dentro e marcou PRONTO (contagem do host)
+    if (this.net) {
+      this.net.checkReady();
+      this.tripCountdown(realDt, () => this.startDown());
     }
     if (this.leaveStage === 0) {
       o.elevatorOpen = 1;
@@ -1015,7 +1208,7 @@ export class Game {
     const lives = RUN.lives - this.strikes;
     this.hud.setClock(1, this.dayName, this.leaveStage === 2 ? 'descendo…' : 'saída');
     if (this.leaveStage === 2) this.hud.goal('⬇ DESCENDO', 'Térreo em instantes. A <b>Lojinha</b> aceita o seu Vale-Diversão.', 'tut');
-    else this.hud.goal('🕕 18:00 · EXPEDIENTE ENCERRADO', `Ninguém está olhando mais. Pegue o <b>elevador</b> para descer ao térreo.<br><small>💰 ${this.wallet} de vale · ${lives} ${lives === 1 ? 'vida' : 'vidas'}</small>`, 'tut');
+    else this.hud.goal('🕕 18:00 · EXPEDIENTE ENCERRADO', `${this.net ? 'Entrem todos na <b>cabine</b> e marquem <b>PRONTO</b> (E no painel) para descer.' : 'Ninguém está olhando mais. Pegue o <b>elevador</b> para descer ao térreo.'}<br><small>💰 ${this.wallet} de vale · ${lives} ${lives === 1 ? 'vida' : 'vidas'}</small>`, 'tut');
     this.projectMarkers(this.leaveStage === 0 ? [{ pos: o.P.elevatorOut.clone().setY(3.0), icon: '⬇', text: 'elevador' }] : []);
     this.hud.update(realDt);
     if (this.input.pressed('KeyP') || (this.input.pressed('Escape') && !this.input.locked)) this.onPause?.();
@@ -1024,12 +1217,9 @@ export class Game {
   /** 18h: a porta de cima fecha e a cabine desce. Na sala, por ordem do host e com todo mundo (quem não veio entra junto). */
   private startDown() {
     const o = this.office;
-    if (this.net && !o.inElevator(this.player.ball.pos)) {
-      this.pc.placeAt(this.elevSpot(), Math.PI);
-      this.subtitle('[o time segurou a porta para você]');
-    }
     this.leaveStage = 2;
     this.leaveT = 0;
+    this.netCount = -1;
     o.elevatorOpen = 0;
     this.audio.play3D('ding', o.P.elevatorDoor, 0.5);
     this.audio.startMusic('elevator');
@@ -1159,8 +1349,21 @@ export class Game {
   }
 
   /** O que dá para fazer no hall: as vitrines (à noite) e a porta da rua. */
+  /** Botão de PRONTO do trajeto (sala): só aparece para quem está dentro da cabine (`lower` = a do térreo). */
+  private readyButton(lower: boolean): Interactable {
+    const P = this.office.P;
+    return {
+      id: 'elevBtn', pos: lower ? P.elevatorBtn.clone().setZ(P.elevatorBtn.z + LOBBY_DZ) : P.elevatorBtn, r: 1.3, hold: 0,
+      obj: lower ? undefined : [this.office.elevButtons], needView: true,
+      label: this.net?.ready ? '<kbd>E</kbd>Cancelar PRONTO' : '<kbd>E</kbd>Marcar PRONTO',
+      ok: () => true,
+      act: () => this.pressElevatorButton(),
+    };
+  }
+
   private lobbyInteractables(): Interactable[] {
     const list: Interactable[] = [];
+    if (this.phase === 'lobby' && this.net && this.office.inLobbyCabin(this.player.ball.pos)) return [this.readyButton(true)];
     if (this.phase !== 'evening') return list;
     this.office.lobby.slots.forEach((s, i) => {
       const id = this.shop.offers[i];
@@ -1208,15 +1411,15 @@ export class Game {
     const marks: { pos: THREE.Vector3; icon: string; text: string }[] = [];
     if (this.phase === 'lobby') {
       const inCab = o.inLobbyCabin(p.ball.pos);
-      // solo: entrou, fecha; sala: o host fecha quando o time inteiro entrou (ou cansou de esperar)
+      // solo: entrou, fecha; sala: a porta fecha quando o time inteiro está na cabine e marcou PRONTO (contagem do host)
       const team = this.team;
       const inside = team.filter((w) => o.inLobbyCabin(w.ball.pos)).length;
       if (this.lobbyRide < 0) {
         if (!this.net) {
           if (inCab) this.startRide();
-        } else if (this.net.isHost) {
-          if (inside > 0) this.teamWait += realDt;
-          if (inside === team.length || this.teamWait > ELEVATOR.teamWait) this.startRide();
+        } else {
+          this.net.checkReady();
+          this.tripCountdown(realDt, () => this.startRide());
         }
       }
       if (this.lobbyRide >= 0) {
@@ -1224,7 +1427,7 @@ export class Game {
         if (this.lobbyRide <= 0) return this.rideUp();
       }
       if (!inCab) marks.push({ pos: o.lobby.elevMark, icon: '⬆', text: 'elevador' });
-      if (this.net && inCab && this.lobbyRide < 0) this.hud.goal('⏳ ESPERANDO O TIME', `A porta fecha quando todos entrarem: <b>${inside} de ${team.length}</b> na cabine.<br><small>Meta de hoje: <b>${this.goal} FUN</b> do time · ${lifeTxt}</small>`, 'tut');
+      if (this.net && this.lobbyRide < 0) this.hud.goal('⏳ ESPERANDO O TIME', `A porta fecha quando todos estiverem na <b>cabine</b> e marcarem <b>PRONTO</b>: <b>${inside} de ${team.length}</b> na cabine.<br><small>Meta de hoje: <b>${this.goal} FUN</b> do time · ${lifeTxt}</small>`, 'tut');
       else this.hud.goal('☀ BOM DIA', `O time e o chefe já estão no <b>elevador</b>. Suba com eles.<br><small>Meta de hoje: <b>${this.goal} FUN</b>${this.net ? ' do time' : ''} · ${lifeTxt}</small>`, 'tut');
       this.hud.setClock(0, this.dayName, 'chegando');
     } else {
@@ -1588,9 +1791,11 @@ export class Game {
     return this.workers.filter((w) => w.isPlayer || w.remote);
   }
 
-  /** Host: todo o time dentro da cabine de cima (a contagem do elevador só começa assim). */
+  /** Host: todo o time dentro da cabine do trajeto de agora (térreo para subir, cima para abrir e descer). */
   teamInCabin() {
-    return this.team.every((w) => this.office.inElevator(w.ball.pos));
+    const o = this.office;
+    const inCab = this.phase === 'lobby' ? (p: THREE.Vector3) => o.inLobbyCabin(p) : (p: THREE.Vector3) => o.inElevator(p);
+    return this.team.every((w) => inCab(w.ball.pos));
   }
 
   /** Relógio do elevador (o host manda o dele: a fala do chefe e a porta andam juntas em todas as janelas). */
@@ -1982,7 +2187,7 @@ export class Game {
     this.pc.pawGesture('press', 0.5);
     this.audio.play3D('click', o.P.elevatorBtn, 1);
     const roll = Math.random();
-    if (this.phase === 'elevator' && this.net) {
+    if (this.net && this.readyTripOpen()) {
       if (this.netCount > 0) return;
       const v = !this.net.ready;
       this.net.setReady(v);
@@ -2253,6 +2458,14 @@ export class Game {
     if (w.isPlayer && why === 'erro' && v > 0) this.workErrs++;
     if (w.isPlayer && !this.attract && w.sus > before) {
       const gain = w.sus - before;
+      // o que mais pesou nos últimos segundos (o cartão da demissão mostra)
+      const label = reason || SUS_SOURCE_LABEL[why];
+      const row = this.susWhy.find((x) => x.reason === label);
+      if (row) {
+        row.n += gain;
+        row.t = this.time;
+      } else this.susWhy.push({ reason: label, n: gain, t: this.time });
+      this.susWhy = this.susWhy.filter((x) => this.time - x.t < 25);
       this.susLog[why] = (this.susLog[why] ?? 0) + gain;
       this.susRecent[why] = (this.susRecent[why] ?? 0) + gain;
       this.showSus(reason || SUS_SOURCE_LABEL[why], gain, at);
@@ -2326,6 +2539,8 @@ export class Game {
       this.noiseT = 0.6;
     }
     for (const b of this.bosses) b.hear(p, radius, src);
+    // o ouvido acende para quem fez o barulho (o cliente vê o chefe interpolado: confere a distância aqui mesmo)
+    if (src === this.player && this.bosses.some((b) => b.ball.root.visible && b.out && !b.blind && b.pos.distanceTo(p) <= radius)) this.heardMe();
   }
 
   /** Despistou o chefe no banheiro. */
@@ -2607,10 +2822,14 @@ export class Game {
       this.audio.play('stamp', 1);
       this.audio.duck(0.15, 3);
       this.hud.popup('caught', 'PEGO!', reason);
+      // depois: o que mais pesou na barra e o que teria evitado
+      const top = [...this.susWhy].sort((a, b) => b.n - a.n).slice(0, 2);
+      const why = top.length ? top.map((x) => `+${Math.round(x.n)} ${x.reason}`).join(' · ') : reason;
       setTimeout(() => {
         if (!this.running) return;
         const left = RUN.lives - this.strikes - (this.net ? 1 : 0);
         this.hud.popup('fired', 'DEMITIDO', left > 0 ? `−1 vida (restam ${left}) · amanhã você volta sem Suspeita` : 'acabaram suas vidas');
+        this.hud.punish('A SUSPEITA ENCHEU', why, tipFor(top.map((x) => x.reason).join(' ') || reason));
         this.audio.play('stamp', 1);
         this.juice.shake(0.4);
       }, 900);
@@ -2830,9 +3049,13 @@ export class Game {
         g.arenaShotsIn = [];
         return s;
       },
-      send: (x: number, y: number, a: number, alive: boolean) => g.net?.arena(x, y, a, alive, false),
+      send: (x: number, y: number, a: number, alive: boolean) => {
+        g.arenaMeT = g.time;
+        g.net?.arena(x, y, a, alive, false);
+      },
       shot: (x: number, y: number, a: number) => g.net?.arena(x, y, a, true, true),
       kill: () => g.missions.lanKill(),
+      hiddenDeath: () => g.missions.lanDeath(),
       opened: () => g.missions.lanOpened(),
     };
   })();
@@ -3258,7 +3481,7 @@ export class Game {
   /** Interações que dependem do estado do dia (impressora, disjuntor, pizza). */
   eventInteractables(): Interactable[] {
     if (this.phase === 'lobby' || this.phase === 'evening') return this.lobbyInteractables();
-    if (this.phase === 'leaving') return [];
+    if (this.phase === 'leaving') return this.net && this.office.inElevator(this.player.ball.pos) ? [this.readyButton(false)] : [];
     const P = this.office.P;
     const list: Interactable[] = [];
     // agenda do chefe: ler dá para ler de longe; anotar (fica no TAB) exige ficar ali parado, à vista da porta
@@ -3726,6 +3949,8 @@ export class Game {
     this.updateMarkers();
     this.updateAlert();
     this.updateGoal(realDt);
+    this.updateNote();
+    this.updateDanger(realDt);
     hud.help(this.input.isDown('Tab') ? this.helpHTML() : null);
     hud.update(realDt);
   }
@@ -3845,8 +4070,14 @@ export class Game {
   /** Ícones sobre os lugares que importam agora (andando; avisos de fantasma em qualquer modo). */
   private updateMarkers() {
     if (!this.running || this.attract) return this.hud.setMarkers([]);
-    const list: { pos: THREE.Vector3; icon: string; text: string }[] = [];
+    const list: { pos: THREE.Vector3; icon: string; text: string; cls?: string }[] = [];
     for (const pg of this.pings) list.push({ pos: pg.pos, icon: '👻', text: `<b>chefe aqui!</b> · ${pg.by}` });
+    // papo: a barra em cima do chefe (o time sabe quanto tempo tem)
+    for (const b of this.bosses) {
+      if (!b.ball.root.visible || !b.talker || b.talkLeft <= 0) continue;
+      const f = Math.max(0, Math.min(1, b.talkLeft / Math.max(1, b.netTalk?.max ?? b.talkMax)));
+      list.push({ pos: b.ball.headWorld().add(new THREE.Vector3(0, 0.9, 0)), icon: '💬', text: `<b>${this.missions.who(b.talker)}</b> enrolando · ${Math.ceil(b.talkLeft)} s <span class="tbar"><i style="width:${Math.round(f * 100)}%"></i></span>`, cls: 'talk' });
+    }
     // fantasma: vê as chefias através das paredes
     if (this.pc.mode === 'ghost')
       for (const b of this.bosses) if (b.ball.root.visible) list.push({ pos: b.ball.headWorld().add(new THREE.Vector3(0, 0.9, 0)), icon: '👔', text: this.net ? '<kbd>F</kbd> avisar a sala' : BOSS_NAME[b.kind] });
@@ -3863,6 +4094,11 @@ export class Game {
       if (dm > 3) list.push({ pos: this.player.desk.screenCenter.clone().setY(1.5), icon: '🪑', text: `<b>SUA MESA</b> · ${Math.round(dm)} m` });
     }
     if (this.meetingCall?.phase === 'gather') list.push({ pos: this.office.P.speaker.clone().setY(1.6), icon: '📣', text: `<b>reunião!</b> · ${Math.ceil(this.meetingCall.t)} s` });
+    // v0.12: a missão do time sempre mostra onde fazer (o post-it diz o quê) — todas as frentes, com o dono
+    const chiefs = this.bosses.includes(this.chefe) ? this.bosses : [...this.bosses, this.chefe];
+    if (!this.missions.done && !chiefs.some((b) => b.ball.root.visible && !b.out))
+      list.push({ pos: this.office.P.bossDoor.clone().setY(2.5), icon: '🚪', text: `sala do chefe vazia · ${Math.round(this.player.ball.pos.distanceTo(this.office.P.bossDoor.clone().setY(0)))} m` });
+    list.push(...this.missions.markers());
     // os ícones de FUN só aparecem depois de ler a aba ★ Objetivos no PC (uma vez por dia)
     if (!this.computer.objetivos.read) return this.projectMarkers(list);
     const pcFun = this.funTasks.find((f) => !f.done && (f.id === 'tiro' || f.id === 'pesca' || f.id === 'video'));
@@ -3877,11 +4113,6 @@ export class Game {
     }
     // diversões de hoje que ainda faltam: um ícone em cima de cada lugar onde dá para fazê-las
     const far = (at: THREE.Vector3) => `${Math.round(this.player.ball.pos.distanceTo(at.clone().setY(0)))} m`;
-    // sala do chefe vazia: o assalto do dia
-    const chiefs = this.bosses.includes(this.chefe) ? this.bosses : [...this.bosses, this.chefe];
-    if (!this.missions.done && !chiefs.some((b) => b.ball.root.visible && !b.out))
-      list.push({ pos: this.office.P.bossDoor.clone().setY(2.5), icon: '🚪', text: `sala do chefe vazia · ${far(this.office.P.bossDoor)}` });
-    list.push(...this.missions.markers());
     if (todo('soneca')) {
       const at = this.office.couch.seat.clone().setY(1.4);
       list.push({ pos: at, icon: '💤', text: `<kbd>E</kbd>soneca no sofá · ${far(at)}` });
@@ -3913,13 +4144,13 @@ export class Game {
     this.projectMarkers(list);
   }
 
-  private projectMarkers(list: { pos: THREE.Vector3; icon: string; text: string }[]) {
+  private projectMarkers(list: { pos: THREE.Vector3; icon: string; text: string; cls?: string }[]) {
     const v = new THREE.Vector3();
-    const out: { x: number; y: number; icon: string; text: string }[] = [];
+    const out: { x: number; y: number; icon: string; text: string; cls?: string }[] = [];
     for (const m of list) {
       v.copy(m.pos).project(this.r.camera);
       if (v.z >= 1 || Math.abs(v.x) > 1 || Math.abs(v.y) > 1) continue;
-      out.push({ x: (v.x * 0.5 + 0.5) * window.innerWidth, y: (-v.y * 0.5 + 0.5) * window.innerHeight, icon: m.icon, text: m.text });
+      out.push({ x: (v.x * 0.5 + 0.5) * window.innerWidth, y: (-v.y * 0.5 + 0.5) * window.innerHeight, icon: m.icon, text: m.text, cls: m.cls });
     }
     this.hud.setMarkers(out);
   }
@@ -4052,6 +4283,9 @@ export class Game {
       if (this.minigame.open && (this.player.fired || this.bosses.some((b) => b.chaseW === this.player) || this.pc.mode !== 'walk')) this.minigame.close(true);
       this.pc.lockMove = this.minigame.open || !!this.tasks.picker || this.rideT > 0;
       this.pc.update(dt, realDt);
+      this.tickTalk();
+      // campeonato: com a tela escondida (ou olhando para a sala) o seu boneco continua parado na arena
+      this.computer.tiro.background(realDt);
       // trilha "Mãos rápidas": painéis de missão e distração andam mais rápido (os de reflexo e o trabalho, não)
       const hands = !this.pc.workPanel && !['ritmo', 'sintonizar', 'alavanca', 'poster'].includes(this.minigame.kind ?? '') ? 1 + (UP_FX.hands[this.shop.level('maos') - 1] ?? 0) : 1;
       this.minigame.update(realDt * hands);
@@ -4090,12 +4324,9 @@ export class Game {
     if (!this.mirrorsWarm) {
       // compila o shader dos espelhos já no começo (senão a tela trava no primeiro quadro em que um deles aparece)
       this.mirrorsWarm = true;
-      this.office.elevMirror.visible = this.office.lobbyMirror.visible = true;
+      for (const b of this.office.baths) b.mirror.visible = true;
       this.warmShaders();
     }
-    const { elevMirror, lobbyMirror } = this.office;
-    elevMirror.visible = !this.attract && this.office.cabinMirrorVisible(elevMirror, eye, 0, this.office.elevDoorOpen);
-    lobbyMirror.visible = !this.attract && this.office.cabinMirrorVisible(lobbyMirror, eye, LOBBY_DZ, this.office.lobby.k);
     // térreo: luzes, figurantes, porta automática e rua só com a câmera lá embaixo
     const below = this.office.lobbyView;
     this.office.lobbyScene.setActive(below, this.office.lobbyCabinLights);
@@ -4106,11 +4337,6 @@ export class Game {
       this.lobbyCrowd.actors(actors);
       this.office.lobbyScene.update(realDt, this.office.lastLook, actors);
     }
-    const people = this.office.mirrorPeople;
-    people.length = 0;
-    for (const w of this.allWorkers) if (!w.isPlayer) people.push(w.ball.root);
-    for (const b of this.bosses) people.push(b.ball.root);
-    if (below) this.lobbyCrowd.roots(people);
     this.office.extras.mirror.visible = !this.attract && this.shop.has('retrovisor') && this.pc.mode === 'seated';
     if (this.attract) this.updateAttractCamera(realDt);
     else this.pc.updateCamera(realDt);

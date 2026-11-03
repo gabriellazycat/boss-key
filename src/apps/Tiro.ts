@@ -8,6 +8,8 @@ interface Part { x: number; y: number; vx: number; vy: number; life: number; max
 
 const AW = 800;
 const AH = 470;
+/** Ninguém no controle (tela escondida): o boneco da arena fica parado. */
+const IDLE: ScreenInput = { x: 0, y: 0, down: false, pressed: false, released: false, key: () => false, keyPressed: () => false };
 
 /** BALL OPS — tiro top-down paródico. 1 vida, até 35 s. */
 export class Tiro extends App {
@@ -41,6 +43,18 @@ export class Tiro extends App {
   /** Campeonato (missão do dia): a arena contra os colegas no lugar das ondas de bolas. */
   private arena: Arena | null = null;
   private arenaMode = false;
+  /** Último quadro em que a tela do Ball Ops estava aberta e rodando (ms). */
+  private fedAt = 0;
+
+  /**
+   * Campeonato com a tela escondida (ESPAÇO, outra aba ou olhando para a sala): o seu boneco fica PARADO na arena — os
+   * outros ainda o veem e podem derrubá-lo (v0.12: cair assim custa abate do time).
+   */
+  background(dt: number) {
+    if (!this.arena || !this.arenaMode || this.state !== 'play' || !this.host.arena?.on) return;
+    if (performance.now() - this.fedAt < 80) return;
+    this.arena.update(dt, IDLE, this.mx, this.my, true);
+  }
 
   constructor(host: ConstructorParameters<typeof App>[0]) {
     super(host);
@@ -109,6 +123,7 @@ export class Tiro extends App {
   }
 
   update(dt: number, inp: ScreenInput) {
+    this.fedAt = performance.now();
     // coordenadas da arena a partir do cursor (r salvo no draw)
     this.mx = (inp.x - this.ax) / this.as;
     this.my = (inp.y - this.ay) / this.as;

@@ -814,13 +814,16 @@
       const cab = new V3(5, 0, -49.6);
       const r = walkTo(cab, 0.5, dt);
       if (r === 'stuck') g.skipElevator();
+      // sala: dentro da cabine marca PRONTO; a porta só fecha quando o time inteiro estiver pronto
+      if (g.net && g.office.inLobbyCabin(g.player.ball.pos) && !g.net.ready && (gl.st.t = (gl.st.t ?? 0) + dt) > 1.5) g.net.setReady(true);
       return 'run';
     },
-    // 18:00: anda até a cabine do elevador do escritório (a porta fecha e desce sozinha)
+    // 18:00: anda até a cabine do elevador do escritório; na sala marca PRONTO lá dentro (a porta fecha e desce sozinha)
     g_leaving(gl, dt) {
       const cab = new V3(5, 0, -9.2);
       const r = walkTo(cab, 0.5, dt);
       if (r === 'stuck') g.skipElevator();
+      if (g.net && g.office.inElevator(g.player.ball.pos) && !g.net.ready && (gl.st.t = (gl.st.t ?? 0) + dt) > 1.5) g.net.setReady(true);
       return 'run';
     },
     // à noite: compra (conforme o perfil) o que der com o vale e vai para casa pela porta da rua

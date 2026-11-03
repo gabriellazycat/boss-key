@@ -93,22 +93,31 @@ export class Items {
     return this.list.find((x) => x.status === 'held' && x.holders.includes(w)) ?? null;
   }
 
-  /** Multiplicador da velocidade de quem segura algo (aquário: devagar; a dois, menos devagar). */
+  /** Quantas alças o item tem (aquário: 2; o grande, com 4+ jogadores, 4). */
+  handles(it: MItem) {
+    return it.kind === 'aquario' ? this.g.missions.handles : 1;
+  }
+
+  /** Multiplicador da velocidade de quem segura algo (aquário: devagar; a dois, menos devagar; o grande pede 4). */
   speedMul(w: Worker) {
     const it = this.heldBy(w);
     if (!it) return 1;
     const s = ITEMS[it.kind];
-    const base = it.holders.length >= 2 ? s.speedTwo : s.speedOne;
+    const n = it.holders.length;
+    const A = ITEMS.aquario;
+    const base =
+      it.kind === 'aquario' && this.handles(it) > 2 ? (n >= this.handles(it) ? A.speedTwo : n >= 2 ? A.bigSpeedHalf : A.bigSpeedFew) : n >= 2 ? s.speedTwo : s.speedOne;
     // trilha "Braço forte" (de quem joga neste aparelho): menos lento com o item
     return w === this.g.player ? base + (1 - base) * (UP_FX.arm[this.g.shop.level('braco') - 1] ?? 0) : base;
   }
 
-  /** Aquário a dois: a mola entre as alças puxa você para perto do parceiro (a distância natural é `rope`). */
+  /** Aquário a dois (ou a quatro): a mola das alças puxa você para perto dos outros (a distância natural é `rope`). */
   pull(w: Worker, pos: THREE.Vector3, dt: number) {
     const it = this.heldBy(w);
     if (!it || it.holders.length < 2) return;
-    const other = it.holders.find((h) => h !== w)!;
-    const d = new THREE.Vector3().subVectors(other.ball.pos, pos).setY(0);
+    const others = it.holders.filter((h) => h !== w);
+    const c = others.reduce((a, h) => a.add(h.ball.pos), new THREE.Vector3()).divideScalar(others.length);
+    const d = new THREE.Vector3().subVectors(c, pos).setY(0);
     const len = d.length();
     const A = ITEMS.aquario;
     if (len <= A.rope) return;
@@ -141,12 +150,12 @@ export class Items {
           act: () => this.request('pick', it.id),
         });
       }
-      // segunda alça do aquário (alguém já segura)
-      if (it.status === 'held' && it.kind === 'aquario' && it.holders.length === 1 && free)
+      // outra alça do aquário (alguém já segura)
+      if (it.status === 'held' && it.kind === 'aquario' && it.holders.length < this.handles(it) && free)
         list.push({
           id: `item2-${it.id}`, pos: it.pos, r: 1.8, hold: 0.3, obj: [it.mesh], prio: 3,
-          label: `<kbd>E</kbd>${S.icon} Pegar a outra alça (com ${it.holders[0].name})`,
-          hint: 'a dois: mais rápido e sem chacoalhar — andem juntos',
+          label: `<kbd>E</kbd>${S.icon} Pegar ${this.handles(it) > 2 ? 'uma alça' : 'a outra alça'} (com ${it.holders.map((h) => h.name).join(', ')})`,
+          hint: 'andem para o MESMO lado: puxar cada um para um canto derrama a água',
           ok: () => true,
           act: () => this.request('pick', it.id),
         });
@@ -203,7 +212,7 @@ export class Items {
     switch (a) {
       case 'pick': {
         if (this.heldBy(w)) return false;
-        const max = it.kind === 'aquario' ? 2 : 1;
+        const max = this.handles(it);
         if (it.status === 'rest' && near(it.pos, 2.4)) {
           it.status = 'held';
           it.holders = [w];
@@ -290,7 +299,7 @@ export class Items {
       it.slosh = 0;
       it.lastHolder = null;
       it.status = it.kind === 'grampeador' ? 'done' : 'rest';
-      this.g.missions.onConfiscated(it);
+      this.g.missions.onConfiscated(it, w);
     }
     this.unshout(w);
   }
@@ -356,18 +365,33 @@ export class Items {
     }
   }
 
+  /** Centro de quem segura (o aquário fica entre as alças). */
+  private centroid(hs: Worker[]) {
+    return hs.reduce((a, h) => a.add(h.ball.pos), new THREE.Vector3()).divideScalar(Math.max(1, hs.length));
+  }
+
   /** Aquário: chacoalhar transborda (barulho e poça). Sozinho ele chacoalha sempre um pouco; a dois, só nos trancos. */
   private carryTick(it: MItem, dt: number) {
     const g = this.g;
     const hs = it.holders;
-    it.pos.copy(hs.length >= 2 ? hs[0].ball.pos.clone().add(hs[1].ball.pos).multiplyScalar(0.5) : hs[0].ball.pos).setY(0);
+    it.pos.copy(this.centroid(hs)).setY(0);
     if (it.kind !== 'aquario') return;
     const A = ITEMS.aquario;
     const v = hs[0].ball.velocity;
     const jerk = v.clone().sub(it.prevVel).length() / Math.max(dt, 1e-3);
     it.prevVel.copy(v);
     const solo = hs.length < 2;
-    it.slosh += dt * ((solo ? A.sloshSolo : 0) + Math.max(0, jerk - A.jerkFree) * A.sloshPerJerk) - dt * A.calm;
+    // v0.12: cada um puxando para um lado (direções que não batem) derrama — o time tem que combinar o caminho
+    let pull = 0;
+    for (let i = 0; i < hs.length; i++)
+      for (let j = i + 1; j < hs.length; j++) {
+        const a = hs[i].ball.velocity.clone().setY(0);
+        const b = hs[j].ball.velocity.clone().setY(0);
+        if (a.length() < A.pullMinSpeed || b.length() < A.pullMinSpeed) continue;
+        if (a.normalize().dot(b.normalize()) < A.pullDot) pull = 1;
+      }
+    if (pull && Math.random() < dt * 1.5) g.juice.text(it.pos.clone().setY(1.3), '↔ puxando pra lados diferentes!', 'ft-sus', 1.1);
+    it.slosh += dt * ((solo ? A.sloshSolo : 0) + Math.max(0, jerk - A.jerkFree) * A.sloshPerJerk + pull * A.sloshPull) - dt * A.calm;
     it.slosh = THREE.MathUtils.clamp(it.slosh, 0, 1);
     if (it.slosh >= 1) {
       it.slosh = 0.35;
@@ -389,7 +413,7 @@ export class Items {
     it.pos.copy(it.home);
     it.lastHolder = null;
     it.slosh = 0;
-    g.missions.onEvidence(it);
+    g.missions.onEvidence(it, who);
   }
 
   // ------------------------------------------------------------------ visual (todo mundo)
@@ -406,7 +430,7 @@ export class Items {
       if (it.status === 'held') {
         const hs = it.holders;
         const front = (w: Worker) => w.ball.pos.clone().add(new THREE.Vector3(Math.sin(w.ball.yaw), 0, Math.cos(w.ball.yaw)).multiplyScalar(0.5));
-        const target = hs.length >= 2 ? hs[0].ball.pos.clone().add(hs[1].ball.pos).multiplyScalar(0.5) : front(hs[0]);
+        const target = hs.length >= 2 ? this.centroid(hs) : front(hs[0]);
         target.y = it.kind === 'aquario' ? 0.62 : 1.0;
         m.position.lerp(target, Math.min(1, dt * 14));
         if (hs.length >= 2) m.rotation.y = Math.atan2(hs[1].ball.pos.x - hs[0].ball.pos.x, hs[1].ball.pos.z - hs[0].ball.pos.z) + Math.PI / 2;
