@@ -266,7 +266,7 @@ export class Shop {
   }
 
   /** Etiqueta da oferta no balcão (canvas 512×640): faixa do estilo, ícone, nome, o que faz e o selo de preço. */
-  drawSlot(ctx: CanvasRenderingContext2D, id: ShopItemId | null) {
+  drawSlot(ctx: CanvasRenderingContext2D, id: ShopItemId | null, players = 1) {
     const c = ctx.canvas;
     const W = c.width;
     const H = c.height;
@@ -323,14 +323,15 @@ export class Shop {
     desc.forEach((l, i) => ctx.fillText(l, cx, dy + i * 36));
     // selo de preço
     const owned = this.count(id);
-    const can = this.wallet >= this.price(id);
+    const price = this.price(id, players); // item do time custa × time: a placa mostra o mesmo preço do prompt
+    const can = this.wallet >= price;
     ctx.fillStyle = out ? '#8a90a2' : can ? '#1f9e63' : '#c0392b';
     ctx.beginPath();
     ctx.roundRect(cx - 140, H - 120, 280, 74, 37);
     ctx.fill();
     ctx.fillStyle = '#ffffff';
     ctx.font = '700 40px Fredoka, sans-serif';
-    ctx.fillText(out ? 'ESGOTADO' : `💰 ${this.price(id)}`, cx, H - 82);
+    ctx.fillText(out ? 'ESGOTADO' : `💰 ${price}`, cx, H - 82);
     if (owned) {
       ctx.fillStyle = '#1b2233';
       ctx.beginPath();

@@ -200,7 +200,7 @@ export class Agenda {
         main.startRonda(g.rondaTargets(4), 'agenda');
         break;
       case 'cafe':
-        main.startRonda([{ kind: 'point', p: W(4.3, 21.25), stay: x.dur, why: 'kitchen' }], 'café');
+        main.startRonda([{ kind: 'point', p: W(25.3, 9.3), stay: x.dur, why: 'kitchen' }], 'café');
         main.ball.setProp('mug');
         g.subtitle('[chefe: "hora do cafezinho"]', main.pos);
         break;
@@ -211,7 +211,7 @@ export class Agenda {
         break;
       }
       case 'impressao':
-        main.startRonda([{ kind: 'point', p: P.printer.clone().setZ(P.printer.z - 1.2), stay: x.dur, why: 'printer' }], 'impressão');
+        main.startRonda([{ kind: 'point', p: P.printerBoss.clone(), stay: x.dur, why: 'printer' }], 'impressão');
         g.subtitle('[chefe: "vou buscar minha impressão"]', main.pos);
         break;
       case 'almocoFora':

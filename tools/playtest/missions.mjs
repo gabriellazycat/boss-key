@@ -157,11 +157,12 @@ const CASES = {
     window.__go(M.spots[key].pos);
     M.hostAct(g.player, `m:found${key}`);
     ev.push(`chave: etapa ${M.step}`);
-    window.__go(M['drawer']);
+    window.__go(g.office.P.bossDrawerStand); // de pé na frente da gaveta (a gaveta fica dentro da mesa do chefe; ali a colisão empurra)
     M.hostAct(g.player, 'm:lock0');
     const opened = M.step === 1 && (M.flags & 16) > 0;
     window.step(0.6);
     const slid = g.office.bossDrawer.k > 0.8 && g.office.bossDrawer.gold.visible;
+    ev.push(`pos→gaveta ${g.player.ball.pos.distanceTo(M['drawer']).toFixed(2)} m, na sala=${g.office.inBossRoom(g.player.ball.pos)}, P=${['x','z'].map((k) => g.player.ball.pos[k].toFixed(1))}, stand=${['x','z'].map((k) => g.office.P.bossDrawerStand[k].toFixed(1))}, gaveta=${['x','z'].map((k) => M['drawer'][k].toFixed(1))}`);
     M.hostAct(g.player, 'm:grab');
     const it = g.items.get('gramp');
     ev.push(`gaveta: abriu=${opened}, deslizou=${slid}, etapa ${M.step}, item ${it.status}`);
@@ -203,7 +204,8 @@ const CASES = {
     g.missions.step = 2;
     it.status = 'held';
     it.holders = [g.player];
-    window.tp(10, 12, 180, 0.2);
+    // no corredor, olhando para o oeste: 11 m livres na frente (na sala, a mesa de reunião segurava o arremesso)
+    window.tp(19.5, 7.1, 90, 0.2);
     document.querySelector('canvas').dispatchEvent(new MouseEvent('mousedown', { button: 2 }));
     window.step(0.8);
     const charging = g.pc.throwing;
@@ -450,7 +452,7 @@ const CASES = {
 const SHOTS = [
   ['painel-fios', () => {
     window.__day(2);
-    window.cam(10, 1.7, 12, 10, 1.6, 4);
+    window.cam(15, 1.7, 13, 15, 1.6, 8.6);
     window.game.minigame.start({ kind: 'fios', title: '🖨 Travar a impressora', hint: 'troque os fios: ela vai apitar', onDone: () => {} });
     window.step(0.1);
   }],
@@ -462,21 +464,21 @@ const SHOTS = [
   ['lista-subtarefas', () => {
     window.game.minigame.close(true);
     window.__day(0, 'grampeador');
-    window.tp(4.5, 12.6, 0, 0.1);
+    window.tp(15, 10, 0, 0.1);
   }],
   ['quadro-agenda', () => {
     window.quickstart(1);
     window.skipElevator();
-    window.cam(5.4, 1.65, 5.9, 4.9, 1.6, 4.1);
+    window.cam(9.3, 1.65, 7.6, 9.3, 1.6, 5.7);
   }],
   ['camera-cone', () => {
     window.__day(3);
     window.step(4);
-    window.cam(9, 2.6, 15, 3, 0, 8);
+    window.cam(16, 2.6, 15.5, 11, 0, 10);
   }],
   ['arquivo-e-cabideiro', () => {
     window.__day(2);
-    window.cam(10.5, 1.7, 16.5, 12.6, 1.0, 19.3);
+    window.cam(12.5, 1.7, -2.5, 9.6, 1.0, -0.5);
   }],
 ];
 

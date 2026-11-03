@@ -1,6 +1,6 @@
 import * as THREE from 'three';
 import { Ball } from '../entities/Ball';
-import { W, type Bathroom } from '../world/Office';
+import { W, bossW, type Bathroom } from '../world/Office';
 import { B, X9_PATROL, type BossKind } from '../balance';
 import type { Worker } from './Worker';
 import type { Game } from './Game';
@@ -43,8 +43,8 @@ export class Boss {
   private identified = false;
   private checkT = 0;
   readonly home: THREE.Vector3;
-  private readonly doorIn = W(10, 3.2);
-  private readonly doorOut = W(10, 4.9);
+  private readonly doorIn = bossW(10, 3.2);
+  private readonly doorOut = bossW(10, 4.9);
   private suspiciousOf: BossTarget | null = null;
   private lookTarget: THREE.Vector3 | null = null;
   /** Fim da última ronda (tempo do dia). */
@@ -414,7 +414,7 @@ export class Boss {
     this.onBreak = cafe ? 'cafe' : 'wc';
     this.ball.setProp(cafe ? 'mug' : 'roll');
     const stay = rand(X9_PATROL.breakTime);
-    if (cafe) return { kind: 'point', p: W(4.3, 21.25), stay, why: 'break' };
+    if (cafe) return { kind: 'point', p: W(25.3, 9.3), stay, why: 'break' };
     this.wcBath = o.nearestBath(this.pos);
     return { kind: 'point', p: this.wcBath.out.clone(), stay, why: 'break' };
   }
@@ -517,7 +517,7 @@ export class Boss {
     switch (this.state) {
       case 'office': {
         b.setEye('normal');
-        this.face(W(10, 6), dt);
+        this.face(bossW(10, 6), dt);
         break;
       }
       case 'wait': {

@@ -92,8 +92,8 @@ export class Outside {
     const seed = new Float32Array(N * 2);
     for (let i = 0; i < N; i++) {
       const band = i % 3;
-      const x = band === 0 ? -6 + Math.random() * 32 : band === 1 ? -7 + Math.random() * 6.4 : 20.6 + Math.random() * 6.4;
-      const z = band === 0 ? 24.4 + Math.random() * 9 : -3 + Math.random() * 30;
+      const x = band === 0 ? -6 + Math.random() * 40 : band === 1 ? -6 + Math.random() * 6.4 : 28.6 + Math.random() * 6.4;
+      const z = band === 0 ? 18.0 + Math.random() * 9 : -3 + Math.random() * 24;
       const p = W(x, z, Math.random() * 9);
       pos.set([p.x, p.y, p.z, p.x, p.y, p.z], i * 6);
       tail2.set([0, 1], i * 2);
@@ -122,8 +122,8 @@ export class Outside {
     this.rain.visible = false;
     this.rain.userData.noAO = true;
     this.root.add(this.rain);
-    // pombos no parapeito de fora das janelas do sul (só nos vãos 9–13 e 15–18: o vão 2–7 fica atrás do balcão da copa)
-    for (const x of [9.8, 11.2, 12.6, 17.3]) this.pigeons.push(this.makePigeon(W(x, 24.13, 0.735)));
+    // pombos no parapeito de fora das janelas do sul (as da sala dos jogadores)
+    for (const x of [11.2, 12.6, 15.0, 17.6]) this.pigeons.push(this.makePigeon(W(x, 17.73, 0.735)));
   }
 
   private makePigeon(at: THREE.Vector3): Pigeon {

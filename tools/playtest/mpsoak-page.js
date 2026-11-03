@@ -540,7 +540,7 @@ function director() {
   // (bug 4) impressora: trava aos 40 s; o convidado A desatola enquanto o alarme chama o chefe
   if (h.time > 40 && free(A) && once('impressora')) {
     h.jamPrinter('teste do robô: destrave');
-    const front = { x: P.printer.x, z: P.printer.z - 0.8 };
+    const front = { x: P.printer.x, z: P.printer.z + 0.8 }; // v0.12: a impressora fica na parede norte do corredor, a frente é +z
     errand(A, 'desatolar a impressora com o chefe vindo', [
       stand(A),
       walk(A, front, 0.4),

@@ -9,7 +9,7 @@ import type { Renderer } from '../core/Renderer';
 import type { AudioEngine, LoopSound } from '../core/Audio';
 import type { Input } from '../core/Input';
 import type { Juice } from '../core/Juice';
-import { Office, W, ELEV_F, ELEV_SPOTS, LOBBY, LOBBY_DZ } from '../world/Office';
+import { Office, W, ELEV_F, ELEV_SPOTS, LOBBY, LOBBY_DZ, bossW } from '../world/Office';
 import { Shop } from './Shop';
 import { Clients } from './Clients';
 import { Agenda, type AgendaItem } from './Agenda';
@@ -207,7 +207,7 @@ export class Game {
   readonly minigame: MinigamePanel;
   /** Vigilância do chefe (câmeras, sensor, sala trancada) e a carreira entre runs. */
   readonly surv: Surveillance;
-  /** O relógio do salão já foi adiantado hoje (missão). */
+  /** O relógio do corredor já foi adiantado hoje (missão). */
   clockGained = false;
   /** Elevador no meio do expediente (missão do salgadinho): segundos até chegar e para onde. */
   private rideT = 0;
@@ -322,9 +322,8 @@ export class Game {
     readonly hud: HUD,
     readonly settings: Settings,
   ) {
-    // os banheiros entram pela porta de 1,2 m: do lado de fora até 1 m para dentro
-    const baths = office.baths.map((b): [THREE.Vector3, THREE.Vector3] => [b.out.clone(), b.entry.clone().add(new THREE.Vector3(0, 0, -1))]);
-    this.nav = new Nav(office.colliders, 0.42, baths);
+    // vãos estreitos (banheiros, sala do chefe, copa, sala dos jogadores): do lado de fora até 1 m para dentro
+    this.nav = new Nav(office.colliders, 0.42, office.portals);
     office.desks.forEach((d, i) => {
       const p = PEOPLE[i];
       const ball = new Ball('employee', i === 0 ? this.playerLook() : p.look);
@@ -333,10 +332,10 @@ export class Game {
       r.scene.add(ball.root);
     });
     this.player = this.allWorkers[0];
-    this.chefe = new Boss('chefe', this.bossSpec(bossDay(0)), this, W(10, -1.75));
+    this.chefe = new Boss('chefe', this.bossSpec(bossDay(0)), this, bossW(10, -1.75));
     // em pé ao lado da mesa do chefe (nos dias de X9 os dois ficam na sala)
-    this.x9 = new Boss('x9', this.bossSpec(X9_DAY), this, W(11.9, 1.5));
-    this.dono = new Boss('dono', { speed: DONO.speed, identify: 0.5, check: 3, warn: DONO.warn }, this, W(8.3, 2.9));
+    this.x9 = new Boss('x9', this.bossSpec(X9_DAY), this, bossW(11.9, 1.5));
+    this.dono = new Boss('dono', { speed: DONO.speed, identify: 0.5, check: 3, warn: DONO.warn }, this, bossW(8.3, 2.9));
     for (const b of [this.chefe, this.x9, this.dono]) r.scene.add(b.ball.root);
     // cada mesa com a cara de quem senta nela
     office.desks.forEach((d, i) => {
@@ -352,7 +351,7 @@ export class Game {
     // assalto do dia: a rosquinha na mesa do chefe
     const donut = new THREE.Mesh(new THREE.TorusGeometry(0.075, 0.04, 10, 20), new THREE.MeshStandardMaterial({ color: '#f29bc0', roughness: 0.6 }));
     donut.rotation.x = Math.PI / 2;
-    donut.position.copy(W(10.75, -0.5, 1.24));
+    donut.position.copy(bossW(10.75, -0.5, 1.24));
     donut.castShadow = true;
     r.scene.add(donut);
     this.heistPrize = donut;
@@ -624,7 +623,11 @@ export class Game {
       const f = Math.max(0, Math.min(1, b.talkLeft / max));
       return `<div class="mn-talk">💬 <b>${M.who(b.talker)}</b> segura o ${BOSS_NAME[b.kind].toLowerCase()} <span class="tbar"><i style="width:${Math.round(f * 100)}%"></i></span></div>`;
     });
-    if (M.done) return this.hud.note(head, '✅ <b>missão do dia feita!</b>', [], talk);
+    // depois de ler a aba ★ Objetivos, as diversões do dia ficam no post-it com o progresso (antes só a missão grande)
+    const small = this.computer.objetivos.read
+      ? this.funTasks.map((f) => `<div class="mn-s${f.done ? ' ok' : ''}">${f.done ? '✓' : '•'} ${f.icon} ${f.label} <small>${f.done ? '' : f.big ? `${Math.floor((f.prog / f.goal) * 100)}%` : `${f.prog}/${f.goal}`}</small></div>`)
+      : [];
+    if (M.done) return this.hud.note(head, '✅ <b>missão do dia feita!</b>', [], talk, small);
     const fronts = M.fronts().filter((f) => !f.only || f.only === p);
     const at = p.ball.pos;
     const dist = (f: { pos: THREE.Vector3 | null }) => (f.pos ? at.distanceTo(f.pos) : 0);
@@ -637,7 +640,7 @@ export class Game {
     else if (this.talkBank >= PAPO.min && !talkers.length && this.net) action = '▸ <b>Enrole o chefe no papo</b> <small>(E perto dele)</small>';
     else if (fronts.length) action = `▸ <b>Ajude: ${fronts[0].action}</b> <small>(${M.who(fronts[0].owner)})</small>`;
     else action = '▸ <b>Volte à cota</b> <small>(o trabalho vira papo com o chefe)</small>';
-    this.hud.note(head, action, M.deps(), talk);
+    this.hud.note(head, action, M.deps(), talk, small);
   }
 
   /** Multi: este jogador está na arena do campeonato agora (manda o estado da arena há menos de 1,5 s)? */
@@ -1140,6 +1143,9 @@ export class Game {
     this.eveningRes = res;
     this.running = true;
     this.phase = 'leaving';
+    // o post-it da missão e o aviso de visita só valem no expediente (ficavam na descida e no hall do dia seguinte)
+    this.hud.note(null);
+    this.hud.ghost(null);
     this.leaveStage = 0;
     this.leaveT = 0;
     this.tasks.closePicker();
@@ -1253,7 +1259,7 @@ export class Game {
   /** Vitrines das vendinhas (as ofertas da noite). */
   drawSlots() {
     this.office.lobby.slots.forEach((s, i) => {
-      this.shop.drawSlot(s.ctx, this.shop.offers[i] ?? null);
+      this.shop.drawSlot(s.ctx, this.shop.offers[i] ?? null, this.headcount);
       s.tex.needsUpdate = true;
     });
   }
@@ -1664,7 +1670,7 @@ export class Game {
     this.player.ball.setGhost(false);
     this.player.ball.setEye('bored');
     this.pc.placeAt(this.office.P.elevatorOut, Math.PI);
-    this.hud.ghost('🪪 <b>VISITA</b> — você foi demitido hoje, mas voltou de crachá de visitante.<br><kbd>E</kbd> perto do chefe puxa conversa (ele para), <kbd>F</kbd> avisa a sala onde ele está.');
+    this.hud.ghost('🎫 <b>VISITA</b> — você foi demitido hoje, mas voltou de crachá de visitante.<br><kbd>E</kbd> perto do chefe puxa conversa (ele para), <kbd>F</kbd> avisa a sala onde ele está.');
   }
 
   /** Post-it "Em reunião" na mesa (1×/dia por cópia): a próxima ronda pula você. */
@@ -1939,7 +1945,9 @@ export class Game {
         if (!o.inLobbyCabin(this.player.ball.pos)) this.pc.placeAt(this.elevSpot().clone().add(new THREE.Vector3(0, 0, LOBBY_DZ)), Math.PI);
         return;
       }
-      // solo: sobe e já cai no bloco de baixo (a porta de cima abre logo)
+      // solo: entra na cabine, sobe e já cai no bloco de baixo (a porta de cima abre logo); quem pula do meio do hall
+      // sem entrar subia com o mesmo deslocamento e caía no fundo da sala dos jogadores
+      if (!o.inLobbyCabin(this.player.ball.pos)) this.pc.placeAt(this.elevSpot().clone().add(new THREE.Vector3(0, 0, LOBBY_DZ)), Math.PI);
       this.rideUp();
     }
     if (this.phase === 'elevator') this.elevT = 0.01;
@@ -3142,7 +3150,7 @@ export class Game {
   /** Próximo trecho da ronda constante (X9): duas mesas e alguns pontos do salão. */
   patrolTargets(): BossTarget[] {
     const P = this.office.P;
-    const pts = [...P.ring, ...P.lounge, W(10, 6.5), W(10, 17.6), W(3.6, 12), W(16.4, 12), P.printer.clone().setZ(P.printer.z - 1.2), P.coffee.clone().setZ(P.coffee.z - 1.3)];
+    const pts = [...P.ring, ...P.lounge, W(12.2, 7.1), W(17.8, 7.1), W(15, -2.0), W(24.0, 8.5), P.printerBoss.clone(), P.coffee.clone().setZ(P.coffee.z - 1.3)];
     const t: BossTarget[] = this.rondaTargets(2).filter((x) => x.kind === 'desk');
     for (let i = 0; i < 3; i++) t.splice(Math.floor(Math.random() * (t.length + 1)), 0, { kind: 'point', p: pts[Math.floor(Math.random() * pts.length)].clone(), stay: 0.8 + Math.random() * 1.6, why: 'patrol' });
     return t;
@@ -3203,7 +3211,7 @@ export class Game {
     this.office.setCopaRec(rec);
     const p = this.player;
     if (!rec || p.fired || this.cover !== 'exposto') return;
-    if (p.ball.pos.z < W(0, 20.2).z) return;
+    if (!this.office.inKitchen(p.ball.pos)) return;
     this.seeing(p, null, 'media', 'câmera da copa gravou', dt, cam.getWorldPosition(new THREE.Vector3()));
   }
 
@@ -3334,7 +3342,7 @@ export class Game {
         break;
       case 'reuniao': {
         this.startMeetingCall();
-        const t: BossTarget = { kind: 'point', p: P.speaker.clone().setY(0).add(new THREE.Vector3(1.2, 0, 0)), stay: MEETING_CALL.gather + MEETING_CALL.stay, why: 'patrol' };
+        const t: BossTarget = { kind: 'point', p: P.speaker.clone().setY(0).add(new THREE.Vector3(0, 0, -1.7)), stay: MEETING_CALL.gather + MEETING_CALL.stay, why: 'patrol' };
         if (main.busy) main.prioritize(t);
         else main.startRonda([t], 'reunião');
         break;
@@ -3445,7 +3453,7 @@ export class Game {
     this.setLed(this.office.printerLight, '#ff2020');
     this.hud.popup('warn', 'IMPRESSORA TRAVOU!', sub);
     this.subtitle('[ALARME DA IMPRESSORA]', P.printer);
-    const t: BossTarget = { kind: 'point', p: P.printer.clone().add(new THREE.Vector3(0, 0, -1.6)), stay: PRINTER_JAM.bossStay, why: 'printer' };
+    const t: BossTarget = { kind: 'point', p: P.printerBoss.clone(), stay: PRINTER_JAM.bossStay, why: 'printer' };
     if (main.busy) main.prioritize(t);
     else main.startRonda([t], 'impressora');
   }
@@ -3487,7 +3495,7 @@ export class Game {
     // agenda do chefe: ler dá para ler de longe; anotar (fica no TAB) exige ficar ali parado, à vista da porta
     if (this.agenda.items.length && !this.player.fired)
       list.push({
-        id: 'agenda', pos: W(4.6, 4.6), r: 1.8, hold: AGENDA.readHold, needView: true,
+        id: 'agenda', pos: W(8.9, 6.3), r: 1.8, hold: AGENDA.readHold, needView: true,
         label: this.agenda.noted ? 'agenda anotada (TAB)' : '<kbd>E</kbd>Anotar a agenda do chefe (segure)',
         hint: 'os horários vão para a ajuda (TAB) e para o painel',
         ok: () => !this.agenda.noted,
@@ -3500,7 +3508,7 @@ export class Game {
     // casaco (v0.10): pegue no cabideiro e pendure na sua cadeira — a mesa parece ocupada por um minuto
     if (!this.player.fired && this.pc.mode === 'walk') {
       if (!this.hasCoat && !this.pc.carrying && !this.pc.holdingMission && !this.missions.spotPending(0))
-        list.push({ id: 'coat', pos: W(12.4, 5.2), r: 1.4, hold: 0, label: '<kbd>E</kbd>🧥 Pegar um casaco do cabideiro', hint: 'pendurado na sua cadeira, parece que você está por perto', ok: () => true, act: () => { this.hasCoat = true; this.audio.play('crumple', 0.4); } });
+        list.push({ id: 'coat', pos: W(19.1, 9.5), r: 1.4, hold: 0, label: '<kbd>E</kbd>🧥 Pegar um casaco do cabideiro', hint: 'pendurado na sua cadeira, parece que você está por perto', ok: () => true, act: () => { this.hasCoat = true; this.audio.play('crumple', 0.4); } });
       if (this.hasCoat)
         list.push({
           id: 'coatHang', pos: this.player.desk.standPos, r: 2.2, hold: 0, prio: 0, label: '<kbd>E</kbd>🧥 Pendurar o casaco na sua cadeira', hint: `${COAT.secs} s de mesa "ocupada"`, ok: () => true,
@@ -3556,7 +3564,7 @@ export class Game {
     });
     if (this.postitLeft > 0 && !this.postitActive && !this.pc.carrying)
       list.push({ id: 'postit', pos: this.player.desk.standPos, r: 2.4, hold: 0.5, obj: this.player.desk.click, needView: true, label: `<kbd>E</kbd>Colar post-it "Em reunião" (${this.postitLeft} hoje)`, hint: 'a próxima ronda pula a sua mesa', ok: () => true, act: () => this.usePostit() });
-    if (this.printerJam > 0) list.push({ id: 'jam', pos: P.printer.clone().setZ(P.printer.z - 0.8), r: 1.5, hold: 0, mg: { kind: 'fios', title: '🖨 Destravar a impressora', hint: 'ligue cada fio na cor certa' }, label: '<kbd>E</kbd>Destravar impressora', ok: () => true, act: () => (this.net && !this.net.isHost ? this.net.act('unjam') : this.endJam(true)) });
+    if (this.printerJam > 0) list.push({ id: 'jam', pos: P.printerUse.clone(), r: 1.5, hold: 0, mg: { kind: 'fios', title: '🖨 Destravar a impressora', hint: 'ligue cada fio na cor certa' }, label: '<kbd>E</kbd>Destravar impressora', ok: () => true, act: () => (this.net && !this.net.isHost ? this.net.act('unjam') : this.endJam(true)) });
     list.push(...this.tasks.interactables());
     list.push(...this.distract.interactables());
     list.push(...this.items.interactables());
@@ -3589,7 +3597,7 @@ export class Game {
     // missão pequena "post-it na cadeira do chefe": só lá dentro (exposto; pego = demissão)
     if (this.funTasks.some((f) => f.id === 'postit' && !f.done) && this.office.inBossRoom(this.player.ball.pos))
       list.push({
-        id: 'postitChefe', pos: W(10, -1.75), r: 1.5, hold: 1.2, prio: 2,
+        id: 'postitChefe', pos: bossW(10, -1.75), r: 1.5, hold: 1.2, prio: 2,
         label: '<kbd>E</kbd>🟨 Colar um post-it na cadeira do chefe (segure)',
         hint: '"EU ❤ SEGUNDA-FEIRA" · diversão em destaque',
         ok: () => !this.player.fired,
@@ -4004,9 +4012,10 @@ export class Game {
     if (p.sus > 70)
       return this.hud.goal('⚠ SUSPEITA ALTA', 'Se encher, o chefe vem te flagrar. Entregue as <b>tarefas do chefe</b> (cada uma baixa) e não deixe ele te ver.', 'urgent');
     // os objetivos de FUN ficam só na aba ★ Objetivos do PC; aqui é o trabalho
-    const funTxt = `<small>${Math.floor(this.goalFun)} de ${this.goal} FUN${this.net ? ' do time' : ''} · objetivos de FUN: aba <b>★ Objetivos</b> no PC</small>`;
-    if (this.goalFun >= this.goal) return this.hud.goal('✅ META DE FUN BATIDA', `Hoje está salvo. Agora é trabalhar por <b>💰 vale</b> ou zoar à toa — a barra não sobe mais.<br>${funTxt}`, 'done');
-    this.hud.goal('🎯 META DE FUN', `<b>${Math.floor(this.goalFun)} de ${this.goal}</b> até as 18h — sem ser pego. Não bateu = <b>−1 vida</b>. Trabalhar no PC é opcional e paga <b>💰 vale</b>.<br>${funTxt}`, '');
+    // o placar já está no título e na barra de FUN; o lembrete da aba só quando o post-it azul (funHint) não está na tela
+    const funTxt = this.computer.objetivos.read ? `<br><small>objetivos de FUN${this.net ? ' do time' : ''}: aba <b>★ Objetivos</b> no PC</small>` : '';
+    if (this.goalFun >= this.goal) return this.hud.goal('✅ META DE FUN BATIDA', `Hoje está salvo. Agora é trabalhar por <b>💰 vale</b> ou zoar à toa — a barra não sobe mais.${funTxt}`, 'done');
+    this.hud.goal('🎯 META DE FUN', `<b>${Math.floor(this.goalFun)} de ${this.goal}</b>${this.net ? ' FUN do time' : ''} até as 18h — sem ser pego. Não bateu = <b>−1 vida</b>. Trabalhar no PC é opcional e paga <b>💰 vale</b>.${funTxt}`, '');
   }
 
   /** Aba ★ Objetivos do PC: a meta, a missão grande passo a passo, as pequenas e o papo. */
@@ -4378,10 +4387,10 @@ export class Game {
     this.attractT += realDt;
     const t = this.attractT * 0.05;
     const cam = this.r.camera;
-    const target = W(10 + Math.sin(t) * 3, 21.5 + Math.cos(t * 0.8) * 0.6, 2.35);
+    const target = W(15 + Math.sin(t) * 2.5, 16.7 + Math.cos(t * 0.8) * 0.4, 2.35);
     if (this.attractT < 0.1) this.pc.camPos.copy(target);
     this.pc.camPos.lerp(target, Math.min(1, realDt * 0.8));
-    const look = W(10 + Math.sin(t * 0.7) * 3, 12, 0.9);
+    const look = W(15 + Math.sin(t * 0.7) * 3, 10.5, 0.9);
     if (this.attractT < 0.1) this.pc.camLook.copy(look);
     this.pc.camLook.lerp(look, Math.min(1, realDt * 0.8));
     cam.position.copy(this.pc.camPos);

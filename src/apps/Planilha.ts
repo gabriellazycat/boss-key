@@ -186,6 +186,6 @@ export class Planilha extends App {
       g.fillStyle = i % 2 ? '#3ddc97' : '#2fb07a';
       g.fillRect(bx + i * 34, by - b * 70, 24, b * 70);
     });
-    text(g, this.inRhythm ? '🪙 crédito subindo' : 'parado', px + 122, by + 16, 14, this.inRhythm ? '#3ddc97' : '#7fbf98', 'center', 700);
+    text(g, this.inRhythm ? '💰 crédito subindo' : 'parado', px + 122, by + 16, 14, this.inRhythm ? '#3ddc97' : '#7fbf98', 'center', 700);
   }
 }

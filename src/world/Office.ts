@@ -16,8 +16,8 @@ import { City } from './City';
 import { streetSkyTex } from './lobbyTextures';
 
 // a planta mora num módulo próprio (o saguão do térreo também precisa dela, sem ciclo de import)
-import { MAP, W, ELEV_F, LOBBY_DZ, LOBBY, ELEV_SPOTS } from './plan';
-export { MAP, W, ELEV_F, LOBBY_DZ, LOBBY, ELEV_SPOTS };
+import { MAP, W, ELEV_F, LOBBY_DZ, LOBBY, ELEV_SPOTS, ROOMS } from './plan';
+export { MAP, W, ELEV_F, LOBBY_DZ, LOBBY, ELEV_SPOTS, ROOMS };
 
 export interface AABB {
   minX: number;
@@ -28,6 +28,8 @@ export interface AABB {
   tall?: boolean;
   /** Altura do tampo (m): quem pula alto o bastante sobe em cima em vez de bater de lado. */
   top?: number;
+  /** Parede de vidro: segura quem anda e a bolinha, mas não tapa a visão. */
+  see?: boolean;
 }
 
 export interface Desk {
@@ -82,13 +84,22 @@ export interface SwingDoor {
   dir: number;
   open: number;
   max: number;
+  /**
+   * Orientação da porta fechada: a porta abre girando sobre ela. Quaternion, não `rotation.y`: num cômodo girado 180°
+   * o Euler vira (π, 0, π) e somar em `y` inverteria o sentido da porta.
+   */
+  base: THREE.Quaternion;
 }
 
 export interface Bathroom {
-  /** Centro do vão de entrada (na parede z = 4). */
+  /** Centro do vão de entrada (na parede do corredor). */
   entry: THREE.Vector3;
   /** Ponto do lado de fora, onde o chefe para e desconfia. */
   out: THREE.Vector3;
+  /** Ponto 1 m para dentro do vão (a Nav reabre o caminho de `out` até ele). */
+  inner: THREE.Vector3;
+  /** Para onde olha quem se esconde (de frente para a porta da cabine). */
+  hideYaw: number;
   /** Frente da cabine (onde aparece o "esconder"). */
   stallFront: THREE.Vector3;
   /** Centro da porta da cabine (a fresta por onde se espia). */
@@ -123,6 +134,8 @@ const PAL = {
 
 /** Altura do tablado da sala do chefe (quem sobe nele flutua isso a mais). */
 const DAIS_H = 0.2;
+/** Tablado no referencial antigo da sala do chefe (ver `BOSS_FRAME`). */
+const DAIS_OLD = { x0: 7.6, x1: 12.4, z0: -2.5, z1: -0.15 };
 
 const PAINT = paintTex();
 const MAT_CACHE = new Map<string, THREE.MeshStandardMaterial>();
@@ -132,6 +145,8 @@ export const mat = (color: string, rough = 0.85, metal = 0, extra: Partial<THREE
   let m = MAT_CACHE.get(key);
   if (!m) {
     m = new THREE.MeshStandardMaterial({ color, roughness: rough, metalness: metal, map: PAINT, ...extra });
+    // tintas que só diferem na cor viram um lote só no `optimize` (a cor vai para os vértices)
+    m.userData.paint = `${rough}|${metal}|${JSON.stringify(extra)}`;
     MAT_CACHE.set(key, m);
   }
   return m;
@@ -168,16 +183,31 @@ const MON_W = 1.05;
 const MON_H = 0.656;
 const MON_Y = 1.22;
 const UP = new THREE.Vector3(0, 1, 0);
+const _swing = new THREE.Quaternion();
 
 /**
- * Mesas (planta): lugar da cadeira e de que lado a porta do chefe aparece (+1 / −1). Em arco em volta da porta,
- * para nenhuma tapar a vista da outra. A ordem é a dos funcionários (0 = jogador).
+ * A sala do chefe é montada no referencial antigo (x 3–13, z −2,6–4, porta em z = 4 olhando para o sul) e girada
+ * 90° para o lugar novo (x 0,9–7,5, z 4,6–14,6, porta na parede leste x = 7,5): (x, z) antigo → (z + 3,5; 17,6 − x).
  */
-const DESK_LAYOUT: [number, number, 1 | -1][] = [
-  [4.5, 12, 1], [3, 8.5, 1], [7.5, 15.5, 1], [17.2, 9.6, -1], [15.5, 12.6, -1], [12.5, 15.5, -1],
+const BOSS_FRAME = { rot: Math.PI / 2, tx: 3.5, tz: 17.6 };
+/** Ponto do referencial antigo da sala do chefe → mundo. */
+export const bossW = (x: number, z: number, y = 0) => W(z + BOSS_FRAME.tx, BOSS_FRAME.tz - x, y);
+
+/**
+ * Mesas da sala dos jogadores (planta): lugar da cadeira e para onde quem senta olha. Um C reto aberto para a porta:
+ * duas na parede oeste, duas na sul e duas na leste, todas viradas para o centro, com 1 m livre atrás das cadeiras.
+ * A ordem é a dos funcionários (0 = jogador).
+ */
+const DESK_LAYOUT: [number, number, number, number][] = [
+  [11.4, 10.6, 1, 0], [11.4, 13.5, 1, 0], [13.8, 16.2, 0, -1], [16.2, 16.2, 0, -1], [18.6, 13.5, -1, 0], [18.6, 10.6, -1, 0],
 ];
-/** Ângulo (graus) entre o centro do monitor e a porta do chefe: fora do monitor, dentro da visão. */
-const DESK_DOOR_SIDE = 40;
+/**
+ * Cada mesa gira no próprio lugar (no máximo `DESK_TILT_MAX`) até a porta da sala ficar a `DESK_DOOR_SIDE` graus do
+ * centro do monitor: fora da tela, dentro da visão de quem trabalha. Sem isso, nas mesas do fundo o monitor tapava a
+ * porta e nas laterais de trás ela ficava fora do quadro.
+ */
+const DESK_DOOR_SIDE = 38;
+const DESK_TILT_MAX = 30;
 
 export const CHAIR_COLORS = ['#ff8a3d', '#4da3ff', '#ff6b9a', '#ffd23f', '#9b7bff', '#3ddc97'];
 
@@ -205,6 +235,8 @@ export class Office {
   fill!: THREE.AmbientLight;
   door!: THREE.Group;
   doorOpen = 0;
+  /** Giro (y) da porta da sala do chefe fechada. */
+  private doorBase = 0;
   clockHour!: THREE.Group;
   clockMin!: THREE.Group;
   whiteboard!: { canvas: HTMLCanvasElement; ctx: CanvasRenderingContext2D; tex: THREE.CanvasTexture };
@@ -279,39 +311,54 @@ export class Office {
   /** Saguão do térreo (rua, porta automática, carros) e as luzes da cabine de baixo. */
   lobbyScene!: LobbyScene;
   readonly lobbyCabinLights: THREE.Light[] = [];
-  /** Vão da porta da sala do chefe (planta x 9,22–10,78 na parede z = 4): só tapa a visão quando a porta está fechada. */
-  private readonly bossDoorSight: AABB = { minX: W(9.22, 0).x, maxX: W(10.78, 0).x, minZ: W(0, 3.85).z, maxZ: W(0, 4.15).z };
+  /** Vão da porta da sala do chefe (parede x = 7,5): só tapa a visão quando a porta está fechada. */
+  private readonly bossDoorSight: AABB = { minX: W(7.35, 0).x, maxX: W(7.65, 0).x, minZ: W(0, ROOMS.bossDoor.z0).z, maxZ: W(0, ROOMS.bossDoor.z1).z };
   private readonly lobbyDoorBox: AABB = { minX: W(14.2, 0).x, maxX: W(15.8, 0).x, minZ: W(0, LOBBY_DZ + ELEV_F - 0.22).z, maxZ: W(0, LOBBY_DZ + ELEV_F + 0.12).z };
   /** Bloqueio da porta fechada (para o jogador não sair antes da hora). */
   private readonly elevDoorBox: AABB = { minX: W(14.2, 0).x, maxX: W(15.8, 0).x, minZ: W(0, ELEV_F - 0.22).z, maxZ: W(0, ELEV_F + 0.12).z };
 
   readonly P = {
-    bossDesk: W(10, -0.7),
+    bossDesk: bossW(10, -0.7),
     /** Gaveta trancada do chefe (caixa aberta) e onde se fica de pé para mexer nela (atrás da mesa). */
-    bossDrawer: W(11.15, -1.55, 0.95),
-    bossDrawerStand: W(11.15, -2.0),
-    bossDoor: W(10, 4.0),
-    bossDoorOut: W(10, 5.2),
-    tray: W(8.4, 4.7),
-    coffee: W(4.0, 22.1),
-    printer: W(7.6, 19.0),
-    stamp: W(9.8, 19.1),
-    breaker: W(0.6, 22.4),
-    pizza: W(7.6, 22.55),
-    meeting: W(10, 11.5),
-    secCam: W(10, 4.6, 2.85),
-    vending: W(18.6, 20.7),
+    bossDrawer: bossW(11.15, -1.55, 0.95),
+    bossDrawerStand: bossW(11.15, -2.0),
+    bossDoor: W(7.5, 7.6),
+    bossDoorOut: W(8.7, 7.6),
+    /** Bandeja do café do chefe (no corredor, ao lado da porta dele) e onde se fica para usar. */
+    tray: W(10.5, 6.0),
+    trayUse: W(10.5, 6.75),
+    /** Cafeteira (na frente do balcão da copa) e o bebedouro (onde se fica para beber). */
+    coffee: W(25.0, 10.1),
+    water: W(27.0, 4.3),
+    /** Impressora do corredor (de costas para a parede norte): de onde se usa e onde o chefe fica de olho. */
+    printer: W(20.6, 6.9),
+    printerUse: W(20.6, 6.85),
+    printerBoss: W(20.6, 7.6),
+    breaker: W(23.1, 4.0),
+    pizza: W(27.0, 10.55),
+    meeting: W(15, 12.4),
+    secCam: W(8.05, 7.6, 2.85),
+    vending: W(26.6, 12.3),
+    /** Porta de vidro da sala dos jogadores. */
+    teamDoor: W(15, 8.6),
     /** Centro da cabine do elevador e o lado de fora da porta. */
     elevator: W(15, ELEV_F / 2),
     elevatorDoor: W(15, ELEV_F),
     elevatorOut: W(15, ELEV_F + 1.0),
     elevatorBtn: W(16.35, ELEV_F - 0.75),
     /** Cadeira da reunião relâmpago e o viva-voz no meio da mesa. */
-    meetingSeat: W(8.7, 12.75),
-    speaker: W(10, 11.5, 0.84),
-    ring: [W(5, 7), W(15, 7), W(15, 15), W(5, 15)],
-    lounge: [W(8.4, 21.2), W(10.4, 21.4), W(14.4, 21.2)],
+    meetingSeat: W(14.4, 13.55),
+    speaker: W(15, 12.4, 0.84),
+    ring: [W(9.0, 7.1), W(21.0, 7.1), W(15, 9.7), W(15, 14.2)],
+    lounge: [W(23.2, 12.0), W(25.2, 12.6), W(27.45, 13.9)],
   };
+
+  /** Pontos (planta) dos vãos estreitos, de fora para dentro: a Nav reabre o que a folga fecharia. */
+  readonly portals: [THREE.Vector3, THREE.Vector3][] = [
+    [W(8.6, 7.6), W(6.4, 7.6)],
+    [W(21.8, 7.1), W(23.4, 7.1)],
+    [W(15, 7.8), W(15, 9.5)],
+  ];
 
   constructor() {
     this.buildShell();
@@ -321,6 +368,8 @@ export class Office {
     this.buildLights();
     this.buildCubicles();
     this.buildBossRoom();
+    this.buildCorridor();
+    this.buildDepot();
     this.buildElevator();
     this.buildBathrooms();
     this.buildCenter();
@@ -358,6 +407,18 @@ export class Office {
     };
     const buckets = new Map<string, { mat: THREE.Material; cast: boolean; recv: boolean; geos: THREE.BufferGeometry[]; order: number }>();
     const remove: THREE.Mesh[] = [];
+    // um material branco com cor por vértice para cada tinta (mesma aspereza/metal/extras): centenas de cores, um desenho
+    const paintBatch = new Map<string, THREE.MeshStandardMaterial>();
+    const batchMat = (m: THREE.MeshStandardMaterial) => {
+      let b = paintBatch.get(m.userData.paint);
+      if (!b) {
+        b = m.clone();
+        b.color.set('#ffffff');
+        b.vertexColors = true;
+        paintBatch.set(m.userData.paint, b);
+      }
+      return b;
+    };
     this.root.traverse((o) => {
       const m = o as THREE.Mesh;
       if (!m.isMesh || (m as THREE.InstancedMesh).isInstancedMesh || Array.isArray(m.material) || isDynamic(m)) return;
@@ -369,9 +430,20 @@ export class Office {
       g.morphAttributes = {};
       g.clearGroups();
       g.applyMatrix4(m.matrixWorld);
-      const key = `${mtl.uuid}|${m.castShadow}|${m.receiveShadow}|${g.index ? 'i' : 'n'}|${m.renderOrder}`;
+      // índice sequencial nas geometrias sem índice: senão cada material vira dois lotes (com e sem índice)
+      if (!g.index) g.setIndex(Array.from({ length: g.attributes.position.count }, (_, i) => i));
+      const paint = mtl.userData.paint as string | undefined;
+      if (paint !== undefined) {
+        // a cor do material já está no espaço linear de trabalho, que é o que o atributo de cor espera
+        const c = (mtl as THREE.MeshStandardMaterial).color;
+        const n = g.attributes.position.count;
+        const col = new Float32Array(n * 3);
+        for (let i = 0; i < n; i++) col.set([c.r, c.g, c.b], i * 3);
+        g.setAttribute('color', new THREE.BufferAttribute(col, 3));
+      }
+      const key = `${paint !== undefined ? `paint:${paint}` : mtl.uuid}|${m.castShadow}|${m.receiveShadow}|${m.renderOrder}`;
       let b = buckets.get(key);
-      if (!b) buckets.set(key, (b = { mat: mtl, cast: m.castShadow, recv: m.receiveShadow, geos: [], order: m.renderOrder }));
+      if (!b) buckets.set(key, (b = { mat: paint !== undefined ? batchMat(mtl as THREE.MeshStandardMaterial) : mtl, cast: m.castShadow, recv: m.receiveShadow, geos: [], order: m.renderOrder }));
       b.geos.push(g);
       remove.push(m);
     });
@@ -400,49 +472,59 @@ export class Office {
     light.target.position.set(4, -2, 0);
     g.add(base, dome, light, light.target);
     g.userData.dynamic = true;
-    this.add(g, 10, 2.76, 4.32);
+    // em cima da porta do chefe, do lado do corredor
+    g.rotation.y = Math.PI / 2;
+    this.add(g, 7.82, 2.76, 7.6);
     this.siren = { group: g, light, dome, base, on: 0 };
   }
 
   private buildCeilingDecor() {
     this.buildSiren();
-    // forro modular do salão: perfis em grade + placas levemente alternadas
+    const T = ROOMS.team;
+    // forro modular da sala dos jogadores: perfis em grade + placas levemente alternadas
     const grid = mat('#e6dac4', 0.8, 0, { emissive: '#b8a888', emissiveIntensity: 0.45 });
-    for (let z = 4; z <= 20; z += 1.25) this.add(box(MAP.w, 0.035, 0.05, grid, 0), MAP.w / 2, 2.985, z);
-    for (let x = 0; x <= MAP.w; x += 1.25) this.add(box(0.05, 0.035, 16, grid, 0), x, 2.985, 12);
+    const tw = T.x1 - T.x0;
+    const td = T.z1 - T.z0;
+    for (let z = T.z0 + 1.25; z < T.z1; z += 1.25) this.add(box(tw, 0.035, 0.05, grid, 0), (T.x0 + T.x1) / 2, 2.985, z);
+    for (let x = T.x0 + 1.25; x < T.x1; x += 1.25) this.add(box(0.05, 0.035, td, grid, 0), x, 2.985, (T.z0 + T.z1) / 2);
     const tileA = mat('#efe5d2', 1);
-    for (let x = 0; x < 16; x++)
-      for (let z = 0; z < 12; z++) if ((x * 7 + z * 3) % 5 === 0) {
+    for (let x = 0; x < 8; x++)
+      for (let z = 0; z < 7; z++) if ((x * 7 + z * 3) % 5 === 0) {
         const t = new THREE.Mesh(new THREE.PlaneGeometry(1.2, 1.2), tileA);
         t.rotation.x = Math.PI / 2;
-        this.add(t, 0.625 + x * 1.25, 2.995, 4.625 + z * 1.25);
+        this.add(t, T.x0 + 0.625 + x * 1.25, 2.995, T.z0 + 0.625 + z * 1.25);
       }
     // forro de ripas de madeira na descompressão
+    const K = ROOMS.kitchen;
+    const LZ = ROOMS.loungeZ;
+    const kw = K.x1 - K.x0;
+    const kx = (K.x0 + K.x1) / 2;
     const slat = mat('#c98f55', 0.7);
-    const back = new THREE.Mesh(new THREE.PlaneGeometry(MAP.w, 4), mat('#5a3a24', 1));
+    const back = new THREE.Mesh(new THREE.PlaneGeometry(kw, K.z1 - LZ), mat('#5a3a24', 1));
     back.rotation.x = Math.PI / 2;
-    this.add(back, MAP.w / 2, 2.97, 22);
-    for (let z = 20.35; z < 23.9; z += 0.24) this.add(box(MAP.w, 0.08, 0.13, slat, 0), MAP.w / 2, 2.9, z);
-    for (const x of [0.5, 6, 12, 19.5]) this.add(box(0.12, 0.1, 3.4, mat('#8a5a36', 0.7), 0), x, 2.82, 22.1);
+    this.add(back, kx, 2.97, (LZ + K.z1) / 2);
+    for (let z = LZ + 0.35; z < K.z1 - 0.1; z += 0.24) this.add(box(kw, 0.08, 0.13, slat, 0), kx, 2.9, z);
+    for (const x of [K.x0 + 0.4, kx, K.x1 - 0.4]) this.add(box(0.12, 0.1, K.z1 - LZ - 0.6, mat('#8a5a36', 0.7), 0), x, 2.82, (LZ + K.z1) / 2);
     // varal de luzinhas
     const bulbCols = ['#ffd27a', '#ff8a6b', '#7fd0ff', '#b6ff8a', '#ff9be0'];
-    const N = 3 * 46;
+    const PER = 18;
+    const N = 3 * PER;
     const bulbs = new THREE.InstancedMesh(new THREE.SphereGeometry(0.045, 10, 8), new THREE.MeshBasicMaterial({ toneMapped: false }), N);
     bulbs.userData.dynamic = true;
     let k = 0;
     const m4 = new THREE.Matrix4();
-    for (const z of [20.6, 22.2, 23.6]) {
+    for (const z of [LZ + 0.6, LZ + 2.0, LZ + 3.4]) {
       const pts: THREE.Vector3[] = [];
-      for (let i = 0; i <= 20; i++) {
-        const t = i / 20;
-        const sag = Math.sin(t * Math.PI * 3) ** 2 * 0.32;
-        pts.push(W(0.4 + t * 19.2, z, 2.78 - sag));
+      for (let i = 0; i <= 10; i++) {
+        const t = i / 10;
+        const sag = Math.sin(t * Math.PI * 2) ** 2 * 0.25;
+        pts.push(W(K.x0 + 0.2 + t * (kw - 0.4), z, 2.78 - sag));
       }
       const curve = new THREE.CatmullRomCurve3(pts);
-      const wire = new THREE.Mesh(new THREE.TubeGeometry(curve, 160, 0.008, 4, false), M.dark);
+      const wire = new THREE.Mesh(new THREE.TubeGeometry(curve, 60, 0.008, 4, false), M.dark);
       this.root.add(wire);
-      for (let i = 0; i < 46; i++) {
-        const p = curve.getPoint((i + 0.5) / 46);
+      for (let i = 0; i < PER; i++) {
+        const p = curve.getPoint((i + 0.5) / PER);
         m4.makeTranslation(p.x, p.y - 0.05, p.z);
         bulbs.setMatrixAt(k, m4);
         bulbs.setColorAt(k, new THREE.Color(bulbCols[k % bulbCols.length]).multiplyScalar(1.5));
@@ -451,32 +533,61 @@ export class Office {
     }
     this.root.add(bulbs);
     this.stringBulbs = bulbs;
-    for (const x of [5, 10, 15]) this.add(new THREE.PointLight('#ffcf8f', 0.7, 6, 2), x, 2.4, 22.2);
-    // nuvens acústicas coloridas no salão
-    const clouds: [number, number, string][] = [[5, 8.4, PAL.teal], [15, 8.4, PAL.coral], [5, 14.4, PAL.yellow], [15, 14.4, PAL.lilac]];
+    for (const x of [K.x0 + 1.2, K.x1 - 1.2]) this.add(new THREE.PointLight('#ffcf8f', 0.7, 6, 2), x, 2.4, LZ + 2);
+    // nuvens acústicas coloridas em cima das duas fileiras laterais de mesas
+    const clouds: [number, number, string][] = [[12.3, 12.05, PAL.teal], [17.7, 12.05, PAL.coral]];
     for (const [x, z, c] of clouds) {
-      this.add(box(3.2, 0.09, 1.5, mat(c, 0.95), 0.04), x, 2.55, z);
-      for (const [dx, dz] of [[-1.4, -0.6], [1.4, -0.6], [-1.4, 0.6], [1.4, 0.6]]) this.add(box(0.012, 0.4, 0.012, M.dark, 0), x + dx, 2.78, z + dz);
+      this.add(box(1.5, 0.09, 3.2, mat(c, 0.95), 0.04), x, 2.55, z);
+      for (const [dx, dz] of [[-0.6, -1.4], [0.6, -1.4], [-0.6, 1.4], [0.6, 1.4]]) this.add(box(0.012, 0.4, 0.012, M.dark, 0), x + dx, 2.78, z + dz);
     }
     // letreiro da empresa
     const logo = makeSign({ text: 'BOSS KEY S.A.', sub: '12º andar · elevadores', icon: 'up', accent: '#e5484d', theme: 'dark', w: 2.0, h: 0.42, font: '"Darumadrop One"', glow: 0.35 });
     this.add(logo, 15.0, 2.66, ELEV_F + 0.14);
-    this.makeBin(18.6, 11.4, PAL.teal);
-    this.makeBin(6.4, 9.6, PAL.coral);
-    this.makeBin(2.6, 23.45, PAL.yellow);
-    this.makeBin(18.45, 23.55, PAL.lilac);
+    this.makeBin(23.0, 9.6, PAL.coral);
+    this.makeBin(22.95, 14.55, PAL.yellow);
+    this.makeBin(8.0, -0.45, PAL.lilac);
+  }
+
+  /**
+   * Referencial ativo (planta): o que se monta dentro dele é girado em y por um ângulo reto e deslocado. Serve para
+   * reaproveitar cômodos montados numa orientação (a sala do chefe, os banheiros) em outra posição da planta.
+   */
+  private frameT: { c: number; s: number; tx: number; tz: number; q: THREE.Quaternion } | null = null;
+
+  private inFrame(rot: number, tx: number, tz: number, fn: () => void) {
+    this.frameT = { c: Math.round(Math.cos(rot)), s: Math.round(Math.sin(rot)), tx, tz, q: new THREE.Quaternion().setFromAxisAngle(UP, rot) };
+    try {
+      fn();
+    } finally {
+      this.frameT = null;
+    }
+  }
+
+  /** Ponto da planta pelo referencial ativo. */
+  private T(x: number, z: number): [number, number] {
+    const f = this.frameT;
+    return f ? [x * f.c + z * f.s + f.tx, -x * f.s + z * f.c + f.tz] : [x, z];
+  }
+
+  /** Como `W`, mas pelo referencial ativo. */
+  private F(x: number, z: number, y = 0) {
+    const [px, pz] = this.T(x, z);
+    return W(px, pz, y);
   }
 
   add(o: THREE.Object3D, x: number, y: number, z: number, parent: THREE.Object3D = this.root) {
-    o.position.copy(W(x, z, y));
+    o.position.copy(this.F(x, z, y));
+    if (this.frameT) o.quaternion.premultiply(this.frameT.q);
     parent.add(o);
     return o;
   }
 
-  col(x0: number, z0: number, x1: number, z1: number, tall = false, top?: number) {
-    const a = W(Math.min(x0, x1), Math.min(z0, z1));
-    const b = W(Math.max(x0, x1), Math.max(z0, z1));
-    this.colliders.push({ minX: a.x, maxX: b.x, minZ: a.z, maxZ: b.z, tall, top });
+  col(x0: number, z0: number, x1: number, z1: number, tall = false, top?: number, see?: boolean) {
+    const [ax, az] = this.T(x0, z0);
+    const [bx, bz] = this.T(x1, z1);
+    const a = W(Math.min(ax, bx), Math.min(az, bz));
+    const b = W(Math.max(ax, bx), Math.max(az, bz));
+    this.colliders.push({ minX: a.x, maxX: b.x, minZ: a.z, maxZ: b.z, tall, top, see });
   }
 
   /** Parede alinhada a um eixo, com rodapé; `y0/h` permitem peitoris e vergas de janelas. */
@@ -529,108 +640,171 @@ export class Office {
 
   // ------------------------------------------------------------------ casca
   private buildShell() {
-    const { w, d } = MAP;
-    this.floor(0, 4, w, 20, new THREE.MeshStandardMaterial({ map: carpetTex(), roughness: 0.95 }));
-    this.floor(0, 20, w, d, new THREE.MeshStandardMaterial({ map: loungeFloorTex(), roughness: 0.55 }));
-    const n = -MAP.north;
-    // sala do chefe (v0.11): engoliu o corredor morto do oeste e avança além da fachada, como os banheiros
-    this.floor(3, n, 13, 4, new THREE.MeshStandardMaterial({ map: woodTex('#9a5f37', [7, 4.6]), roughness: 0.45 }));
-    const bath = new THREE.MeshStandardMaterial({ map: tileTex('#eaf6f6', '#cfe9e8', 8, [2, 4.4]), roughness: 0.3 });
-    this.floor(0, n, 3, 4, bath);
-    this.floor(17, n, w, 4, bath);
-    this.floor(13, 0, 17, ELEV_F, new THREE.MeshStandardMaterial({ map: tileTex('#4b5470', '#3a4158', 8, [3, 4.2]), roughness: 0.35, metalness: 0.2 }), 0.004);
-    this.floor(0, 20, 9.8, d, new THREE.MeshStandardMaterial({ map: tileTex('#fff4e2', '#f2c9a0', 8, [4, 1.5]), roughness: 0.4 }), 0.004);
+    const R = ROOMS;
+    const F = ELEV_F;
+    const tiled = (t: THREE.Texture, w: number, d: number, size: number) => {
+      t.repeat.set(w / size, d / size);
+      return t;
+    };
+    const floorIn = (r: { x0: number; x1: number; z0: number; z1: number }, m: THREE.Material, y = 0) => this.floor(r.x0, r.z0, r.x1, r.z1, m, y);
+    // pisos: carpete no corredor, nas passagens e na sala dos jogadores; cimento no depósito; tacos na descompressão
+    const carpet = (w: number, d: number) => new THREE.MeshStandardMaterial({ map: tiled(carpetTex(), w, d, 2.67), roughness: 0.95 });
+    floorIn(R.corridor, carpet(15, 3));
+    floorIn(R.team, carpet(10, 9));
+    this.floor(R.passA.x0, 0, R.passA.x1, F, carpet(2.1, F));
+    this.floor(R.passB.x0, 0, R.passB.x1, F, carpet(2.1, F));
+    floorIn(R.depot, new THREE.MeshStandardMaterial({ map: tileTex('#b9b2a4', '#a9a293', 8, [6, 3]), roughness: 0.85 }));
+    floorIn(R.boss, new THREE.MeshStandardMaterial({ map: woodTex('#9a5f37', [4.6, 7]), roughness: 0.45 }));
+    const bath = () => new THREE.MeshStandardMaterial({ map: tileTex('#eaf6f6', '#cfe9e8', 8, [1.7, 4.4]), roughness: 0.3 });
+    floorIn(R.bathM, bath());
+    floorIn(R.bathF, bath());
+    this.floor(13, 0, 17, F, new THREE.MeshStandardMaterial({ map: tileTex('#4b5470', '#3a4158', 8, [3, 4.2]), roughness: 0.35, metalness: 0.2 }), 0.004);
+    const K = R.kitchen;
+    this.floor(K.x0, K.z0, K.x1, R.loungeZ, new THREE.MeshStandardMaterial({ map: tileTex('#fff4e2', '#f2c9a0', 8, [3.7, 5.3]), roughness: 0.4 }));
+    this.floor(K.x0, R.loungeZ, K.x1, K.z1, new THREE.MeshStandardMaterial({ map: tiled(loungeFloorTex(), 5.5, 4, 5), roughness: 0.55 }));
 
-    const ceil = new THREE.Mesh(new THREE.BoxGeometry(w + 0.4, 0.1, d + 0.4), M.ceiling);
+    // laje: uma só por cima de tudo (os vãos entre os cômodos ficam fechados por parede)
+    const x0 = R.boss.x0;
+    const x1 = K.x1;
+    const z0 = R.depot.z0;
+    const z1 = R.team.z1;
+    const ceil = new THREE.Mesh(new THREE.BoxGeometry(x1 - x0 + 0.4, 0.1, z1 - z0 + 0.4), M.ceiling);
     ceil.castShadow = true;
     ceil.receiveShadow = true;
-    this.add(ceil, w / 2, MAP.wallH + 0.05, d / 2);
-    for (const bx of [1.5, 18.5]) this.add(box(3.4, 0.1, MAP.north + 0.2, M.ceiling, 0), bx, MAP.wallH + 0.05, n / 2 - 0.1);
-    this.add(box(10.2, 0.1, MAP.north + 0.2, M.ceiling, 0), 8, MAP.wallH + 0.05, n / 2 - 0.1);
+    this.add(ceil, (x0 + x1) / 2, MAP.wallH + 0.05, (z0 + z1) / 2);
 
-    // fachada norte (topo da planta) e leste/oeste; a sala do chefe avança até n, com o janelão atrás do tablado
+    // depósito (fachada norte e as duas laterais; a parede sul é a do elevador e dos blocos ao lado dele)
+    const D = R.depot;
+    this.wall(D.x0, D.z0, D.x1, D.z0);
+    this.wall(D.x0, D.z0, D.x0, D.z1);
+    this.wall(D.x1, D.z0, D.x1, D.z1);
+    this.wall(D.x0, 0, R.passA.x0, 0);
     this.wall(13, 0, 17, 0);
-    this.wall(3, n, 7.6, n);
-    this.windowWall('x', n, 7.6, 12.4, 0.75, 2.75);
-    this.wall(12.4, n, 13, n);
-    this.wall(13, n, 13, 0);
-    this.wall(0, n, 3, n);
-    this.wall(17, n, w, n);
-    this.wall(0, n, 0, 4.6);
-    this.windowWall('z', 0, 4.6, 16.6, 1.75, 2.75);
-    this.wall(0, 16.6, 0, d);
-    this.wall(w, n, w, 4.6);
-    this.windowWall('z', w, 4.6, 16.6, 1.75, 2.75);
-    this.wall(w, 16.6, w, d);
-    // fachada sul (descompressão): janelas em três vãos
-    this.wall(0, d, 2, d);
-    this.windowWall('x', d, 2, 7);
-    this.wall(7, d, 9, d);
-    this.windowWall('x', d, 9, 13);
-    this.wall(13, d, 15, d);
-    this.windowWall('x', d, 15, 18);
-    this.wall(18, d, w, d);
+    this.wall(R.passB.x1, 0, D.x1, 0);
+    // passagens A e B (a parede de dentro de cada uma é a da cabine) e os blocos fechados nas pontas
+    this.wall(R.passA.x0, 0, R.passA.x0, F);
+    this.wall(R.passB.x1, 0, R.passB.x1, F);
+    this.wall(D.x0, 0, D.x0, R.boss.z0);
+    this.wall(D.x1, 0, D.x1, K.z0);
+    // cabine do elevador: laterais e a frente com a porta (1,6 m, alinhada à grade da Nav)
+    this.wall(13, 0, 13, F);
+    this.wall(17, 0, 17, F);
+    this.wall(13, F, 14.2, F);
+    this.wall(15.8, F, 17, F);
+    this.wall(14.2, F, 15.8, F, 0.8, 0.2, 2.2, false);
+    // corredor: parede norte dos dois blocos (o resto é passagem e porta do elevador)
+    this.wall(D.x0, F, R.passA.x0, F);
+    this.wall(R.passB.x1, F, D.x1, F);
 
-    // faixa norte: banheiros (avançam além da fachada), sala do chefe e corredores fechados
-    this.wall(3, n, 3, 4);
-    this.wall(17, n, 17, 4);
-    this.wall(3, 4, 7, 4);
-    // vão leste: porta do elevador (1,6 m, alinhada à grade da Nav)
-    this.wall(13, ELEV_F, 14.2, ELEV_F);
-    this.wall(15.8, ELEV_F, 17, ELEV_F);
-    this.wall(14.2, ELEV_F, 15.8, ELEV_F, 0.8, 0.2, 2.2, false);
-    this.wall(13, 0, 13, ELEV_F);
-    this.wall(17, 4, 17, ELEV_F);
-    // banheiros: vão de 1,2 m com verga (as portas ficam em buildBathrooms)
-    this.wall(0, 4, 0.9, 4);
-    this.wall(2.1, 4, 3, 4);
-    this.wall(0.9, 4, 2.1, 4, 0.8, 0.2, 2.2, false);
-    this.wall(17, 4, 17.9, 4);
-    this.wall(19.1, 4, w, 4);
-    this.wall(17.9, 4, 19.1, 4, 0.8, 0.2, 2.2, false);
-
-    // sala do chefe: janela de vidro com persiana e porta no meio
-    this.wall(7, 4, 7.2, 4);
-    this.wall(8.8, 4, 9.22, 4);
-    this.wall(10.78, 4, 13, 4);
-    this.wall(7.2, 4, 8.8, 4, 1.0);
-    this.wall(7.2, 4, 8.8, 4, 0.8, 0.2, 2.2, false);
-    const glass = new THREE.Mesh(new THREE.PlaneGeometry(1.6, 1.2), M.glass);
-    this.add(glass, 8, 1.6, 4);
+    // sala do chefe: fachada oeste com o janelão atrás do tablado, paredes norte e sul, e a leste com janela e porta
+    const B = R.boss;
+    this.wall(B.x0, B.z0, B.x0, 5.2);
+    this.windowWall('z', B.x0, 5.2, 10.0, 0.75, 2.75);
+    this.wall(B.x0, 10.0, B.x0, B.z1);
+    this.wall(B.x0, B.z0, B.x1, B.z0);
+    this.wall(B.x0, B.z1, B.x1, B.z1);
+    this.wall(B.x1, B.z0, B.x1, R.bossWindow.z0);
+    this.wall(B.x1, R.bossWindow.z1, B.x1, R.bossDoor.z0);
+    this.wall(B.x1, R.bossDoor.z1, B.x1, B.z1);
+    // janela com persiana para o corredor (quem passa espia se ele está lá)
+    const W0 = R.bossWindow;
+    const wl = W0.z1 - W0.z0;
+    this.wall(B.x1, W0.z0, B.x1, W0.z1, 1.0);
+    this.wall(B.x1, W0.z0, B.x1, W0.z1, 0.8, 0.2, 2.2, false);
+    const glass = new THREE.Mesh(new THREE.PlaneGeometry(wl, 1.2), M.glass);
+    glass.rotation.y = Math.PI / 2;
+    this.add(glass, B.x1, 1.6, (W0.z0 + W0.z1) / 2);
     const slatMat = mat('#fff6e6', 0.6);
     for (let i = 0; i < 9; i++) {
-      const slat = box(1.56, 0.012, 0.08, slatMat, 0);
-      slat.rotation.x = 0.9;
-      this.add(slat, 8, 1.08 + i * 0.13, 4.06);
+      const slat = box(0.08, 0.012, wl - 0.04, slatMat, 0);
+      slat.rotation.z = -0.9;
+      this.add(slat, B.x1 + 0.06, 1.08 + i * 0.13, (W0.z0 + W0.z1) / 2);
     }
-    this.col(7.2, 3.9, 8.8, 4.1, true);
-
+    this.col(B.x1 - 0.1, W0.z0, B.x1 + 0.1, W0.z1, true);
+    // porta da diretoria (abre para dentro da sala)
     this.door = new THREE.Group();
-    const leaf = box(1.55, 2.3, 0.07, M.woodDark, 0.02);
-    leaf.position.set(0.78, 1.15, 0);
+    const dw = R.bossDoor.z1 - R.bossDoor.z0;
+    const leaf = box(dw - 0.01, 2.3, 0.07, M.woodDark, 0.02);
+    leaf.position.set(dw / 2, 1.15, 0);
     const knob = new THREE.Mesh(new THREE.SphereGeometry(0.05, 12, 8), mat('#ffd23f', 0.3, 0.8));
-    knob.position.set(1.38, 1.05, 0.06);
+    knob.position.set(dw - 0.17, 1.05, 0.06);
     const plate = makeSign({ text: 'DIRETORIA', sub: 'bata antes. ou melhor, não bata', icon: 'boss', accent: '#c0392b', theme: 'brass', w: 0.66, h: 0.2, glow: 0.15 });
-    plate.position.set(0.78, 1.8, 0.05);
+    plate.position.set(dw / 2, 1.8, 0.05);
     this.door.add(leaf, knob, plate);
-    this.add(this.door, 9.22, 0, 4);
-    this.wall(9.22, 4, 10.78, 4, 0.7, 0.2, 2.3, false);
-    for (const dx of [9.18, 10.82]) this.add(box(0.1, 2.32, 0.28, M.frame, 0.01), dx, 1.16, 4);
+    // dobradiça na ponta sul; a folha corre para o norte e o lado de fora (placa) fica virado para o corredor
+    this.door.rotation.y = Math.PI / 2;
+    this.add(this.door, B.x1, 0, R.bossDoor.z1);
+    this.doorBase = this.door.rotation.y;
+    this.wall(B.x1, R.bossDoor.z0, B.x1, R.bossDoor.z1, 0.7, 0.2, 2.3, false);
+    for (const z of [R.bossDoor.z0 - 0.04, R.bossDoor.z1 + 0.04]) this.add(box(0.28, 2.32, 0.1, M.frame, 0.01), B.x1, 1.16, z);
 
-    // descompressão: meia-parede com dois vãos para entrar do salão
-    const half = (x0: number, x1: number) => {
-      const len = x1 - x0;
-      this.add(box(len, 1.1, 0.2, M.wallPlain, 0.02), (x0 + x1) / 2, 0.55, 20);
-      this.add(box(len + 0.06, 0.06, 0.32, M.wood, 0.02), (x0 + x1) / 2, 1.13, 20);
-      this.col(x0, 19.9, x1, 20.1);
-    };
-    half(0, 3.4);
-    half(5.4, 11.6);
-    half(13.6, w);
+    // cozinha: fachada leste com janelas, paredes norte/sul e a oeste com o vão para o corredor
+    this.wall(K.x0, K.z0, K.x1, K.z0);
+    this.wall(K.x0, K.z1, K.x1, K.z1);
+    this.wall(K.x1, K.z0, K.x1, 4.5);
+    this.windowWall('z', K.x1, 4.5, 8.5, 0.95, 2.6);
+    this.wall(K.x1, 8.5, K.x1, K.z1);
+    this.wall(K.x0, K.z0, K.x0, R.kitchenDoor.z0);
+    this.wall(K.x0, R.kitchenDoor.z1, K.x0, R.bathF.z1);
+    this.wall(K.x0, R.kitchenDoor.z0, K.x0, R.kitchenDoor.z1, 0.8, 0.2, 2.2, false);
+    // meia-parede entre a copa e a descompressão (vão de 1,6 m junto da parede oeste)
+    this.add(box(K.x1 - 24.1, 1.1, 0.2, M.wallPlain, 0.02), (24.1 + K.x1) / 2, 0.55, R.loungeZ);
+    this.add(box(K.x1 - 24.1 + 0.06, 0.06, 0.32, M.wood, 0.02), (24.1 + K.x1) / 2, 1.13, R.loungeZ);
+    this.col(24.1, R.loungeZ - 0.1, K.x1, R.loungeZ + 0.1);
+
+    // banheiros: paredes do fundo e a do lado da sala do chefe que passa da sala dele; o vão de cada um tem verga
+    const BM = R.bathM;
+    const BF = R.bathF;
+    this.wall(BM.x0, B.z1, BM.x0, BM.z1);
+    this.wall(BM.x0, BM.z1, BM.x1, BM.z1);
+    this.wall(BF.x0, BF.z1, BF.x1, BF.z1);
+    this.wall(BF.x1, K.z1, BF.x1, BF.z1);
+    for (const [o, sg] of [[BM.x0, 1], [BF.x1, -1]] as const) {
+      const X = (u: number) => o + sg * u;
+      this.wall(X(0), BM.z0, X(0.92), BM.z0);
+      this.wall(X(2.08), BM.z0, X(2.5), BM.z0);
+      this.wall(X(0.92), BM.z0, X(2.08), BM.z0, 0.8, 0.2, 2.2, false);
+    }
+
+    // sala dos jogadores: paredes de alvenaria (oeste, leste) e fachada sul com janelas; a do corredor é de vidro
+    const T = R.team;
+    this.wall(T.x0, T.z0, T.x0, T.z1);
+    this.wall(T.x1, T.z0, T.x1, T.z1);
+    this.wall(T.x0, T.z1, 10.6, T.z1);
+    this.windowWall('x', T.z1, 10.6, 13.4);
+    this.wall(13.4, T.z1, 13.6, T.z1);
+    this.windowWall('x', T.z1, 13.6, 16.4);
+    this.wall(16.4, T.z1, 16.6, T.z1);
+    this.windowWall('x', T.z1, 16.6, 19.4);
+    this.wall(19.4, T.z1, T.x1, T.z1);
+    this.glassWall(T.x0, R.teamDoor.x0);
+    this.glassWall(R.teamDoor.x1, T.x1);
+    // porta de vidro da sala: só o batente e a verga (fica sempre aberta)
+    for (const x of [R.teamDoor.x0, R.teamDoor.x1]) this.add(box(0.1, 2.3, 0.14, M.partitionFrame, 0.01), x, 1.15, T.z0);
+    this.wall(R.teamDoor.x0, T.z0, R.teamDoor.x1, T.z0, 0.7, 0.12, 2.3, false, M.partitionFrame);
+    const sign = makeSign({ text: 'EQUIPE', sub: 'sala dos colaboradores', accent: '#3aa6a0', theme: 'light', w: 0.7, h: 0.2 });
+    sign.rotation.y = Math.PI;
+    this.add(sign, 15, 2.62, T.z0 - 0.08);
+  }
+
+  /** Parede de vidro do corredor (planta z = 8,6), de x0 a x1: montantes, rodapé, travessa e o vidro. */
+  private glassWall(x0: number, x1: number) {
+    const z = ROOMS.team.z0;
+    const len = x1 - x0;
+    const n = Math.max(1, Math.round(len / 1.25));
+    for (let i = 0; i <= n; i++) this.add(box(0.07, MAP.wallH, 0.1, M.partitionFrame, 0.01), x0 + (len * i) / n, MAP.wallH / 2, z);
+    this.add(box(len, 0.12, 0.12, M.partitionFrame, 0.01), (x0 + x1) / 2, 0.06, z);
+    this.add(box(len, 0.06, 0.08, M.partitionFrame, 0.01), (x0 + x1) / 2, 2.3, z);
+    // faixa fosca na altura do joelho (de pé ou sentado, o olho passa por cima dela)
+    this.add(box(len, 0.12, 0.02, mat('#e8f4f2', 0.6, 0, { transparent: true, opacity: 0.55 }), 0), (x0 + x1) / 2, 0.6, z);
+    const glass = new THREE.Mesh(new THREE.PlaneGeometry(len, MAP.wallH - 0.12), M.glass);
+    glass.castShadow = false;
+    this.add(glass, (x0 + x1) / 2, MAP.wallH / 2 + 0.06, z);
+    this.col(x0, z - 0.06, x1, z + 0.06, true, undefined, true);
   }
 
   // ------------------------------------------------------------------ banheiros
-  /** Porta de abrir: dobradiça em (x, z) da planta; a folha sai para `dir` (±x) e abre para o norte. */
+  /** Porta de abrir: dobradiça em (x, z) da planta; a folha sai para `dir` (±x) e abre para o norte (`max` < 0: para o sul). */
   private makeSwingDoor(x: number, z: number, width: number, h: number, dir: number, m: THREE.Material, y0 = 0, max = 1.45): SwingDoor {
     const group = new THREE.Group();
     const leaf = box(width - 0.04, h, 0.05, m, 0.02);
@@ -641,7 +815,7 @@ export class Office {
     knob2.position.z = -0.05;
     group.add(leaf, knob, knob2);
     this.add(group, x, 0, z);
-    return { group, dir, open: 0, max };
+    return { group, dir, open: 0, max, base: group.quaternion.clone() };
   }
 
   /** Privada de louça virada para +z (sul), com caixa acoplada encostada na parede. */
@@ -675,21 +849,28 @@ export class Office {
     return g;
   }
 
-  /** Dois banheiros fundos (3 × 6,6 m): porta de entrada, cabine com privada, bancada com pias e espelho. */
+  /**
+   * Dois banheiros fundos (2,5 × 6,6 m): porta de entrada, cabine com privada, bancada com pias e espelho. Cada um é
+   * montado no referencial antigo (porta em z = 4 olhando para o sul, cabine no fundo em z = −2,6, fachada em `outer`)
+   * e girado 180° para o lugar novo: porta no corredor (z = 8,6), cabine no fundo (z = 15,2), bancada na parede da
+   * sala dos jogadores. O masculino fica a oeste (ao lado do chefe), o feminino a leste (ao lado da cozinha).
+   */
   private buildBathrooms() {
-    const n = -MAP.north;
+    const n = -2.6;
+    /** Distância da fachada até a parede de dentro (a da bancada). */
+    const IN = 2.5;
     const tile = new THREE.MeshStandardMaterial({ map: tileTex('#ffffff', '#dff2f1', 8, [3, 1]), roughness: 0.3 });
     const stallMat = mat('#9fd8d2', 0.6);
     const counterMat = mat('#3b4258', 0.25);
     const sides = [
-      { outer: 0, label: 'FEMININO', colr: '#ff6b9a' },
-      { outer: MAP.w, label: 'MASCULINO', colr: '#4da3ff' },
+      { outer: 0, label: 'FEMININO', colr: '#ff6b9a', tx: ROOMS.bathF.x1 },
+      { outer: 20, label: 'MASCULINO', colr: '#4da3ff', tx: ROOMS.bathM.x0 + 20 },
     ];
-    sides.forEach(({ outer, label, colr }, i) => {
+    sides.forEach(({ outer, label, colr, tx }, i) => this.inFrame(Math.PI, tx, 12.6, () => {
       const sg = i ? -1 : 1;
-      // u: distância da fachada lateral (0) até a parede interna (3)
+      // u: distância da fachada lateral (0) até a parede interna (IN)
       const X = (u: number) => outer + sg * u;
-      const cx = X(1.5);
+      const cx = X(IN / 2);
 
       // revestimento de azulejo até 1,3 m nas paredes de dentro
       const wains = (x0: number, z0: number, x1: number, z1: number) => {
@@ -698,13 +879,13 @@ export class Office {
         this.add(t, (x0 + x1) / 2, 0.77, (z0 + z1) / 2);
       };
       wains(X(0.106), n + 0.1, X(0.106), 3.9);
-      wains(X(2.894), n + 0.1, X(2.894), 3.9);
-      wains(X(0.1), n + 0.106, X(2.9), n + 0.106);
+      wains(X(IN - 0.106), n + 0.1, X(IN - 0.106), 3.9);
+      wains(X(0.1), n + 0.106, X(IN - 0.1), n + 0.106);
 
       // placa na verga, do lado de fora
       const s = makeSign({ text: label, icon: 'wc', accent: colr, theme: 'light', w: 0.62, h: 0.2 });
-      this.add(s, cx, 2.55, 4.13);
-      // porta de entrada (abre para dentro)
+      this.add(s, X(1.5), 2.55, 4.13);
+      // porta de entrada (abre para dentro, rumo à cabine)
       const door = this.makeSwingDoor(X(0.92), 4, 1.16, 2.18, sg, mat(colr, 0.5));
       for (const u of [0.86, 2.14]) this.add(box(0.08, 2.22, 0.26, M.frame, 0.01), X(u), 1.11, 4);
 
@@ -715,7 +896,8 @@ export class Office {
       this.col(X(0.1), -0.94, X(0.72), -0.86);
       for (const u of [0.72, 1.5]) this.add(box(0.05, 2.1, 0.05, M.metal, 0.01), X(u), 1.05, -0.9);
       this.add(box(0.85, 0.05, 0.05, M.metal, 0.01), X(1.11), 2.12, -0.9);
-      const stallDoor = this.makeSwingDoor(X(1.47), -0.9, 0.74, 1.8, -sg, stallMat, 0.18, 1.35);
+      // a da cabine abre para fora (para o banheiro): a fresta de quem se esconde depende desse lado
+      const stallDoor = this.makeSwingDoor(X(1.47), -0.9, 0.74, 1.8, -sg, stallMat, 0.18, -1.35);
       this.add(this.makeToilet(), X(0.78), 0, n + 0.38);
       this.col(X(0.78) - 0.24, n, X(0.78) + 0.24, n + 0.72);
       // papel higiênico na divisória
@@ -725,10 +907,10 @@ export class Office {
       this.add(box(0.03, 0.03, 0.16, M.metal, 0.005), X(1.46), 0.79, n + 0.75);
 
       // bancada com duas pias e espelho na parede interna
-      const ux = 2.62;
+      const ux = IN - 0.38;
       this.add(box(0.56, 0.08, 2.2, counterMat, 0.02), X(ux), 0.86, 1.4);
       this.add(box(0.5, 0.78, 2.1, mat('#f2efe6', 0.6), 0.02), X(ux + 0.02), 0.43, 1.4);
-      this.col(X(2.34), 0.3, X(2.9), 2.5);
+      this.col(X(IN - 0.66), 0.3, X(IN - 0.1), 2.5);
       for (const z of [0.85, 1.95]) {
         // cuba embutida: louça clara com fundo mais escuro e ralo
         for (const [r, y, c] of [[0.17, 0.902, '#fbfaf6'], [0.11, 0.903, '#dfe6e8'], [0.022, 0.904, '#8a939c']] as [number, number, string][]) {
@@ -740,25 +922,25 @@ export class Office {
         this.add(new THREE.Mesh(new THREE.CylinderGeometry(0.018, 0.018, 0.2, 10), M.metal), X(ux + 0.17), 1.0, z);
         this.add(box(0.14, 0.025, 0.025, M.metal, 0.008), X(ux + 0.11), 1.1, z);
       }
-      this.add(box(0.03, 1.0, 2.1, M.frame, 0.01), X(2.895), 1.62, 1.4);
+      this.add(box(0.03, 1.0, 2.1, M.frame, 0.01), X(IN - 0.105), 1.62, 1.4);
       const mirror = new Reflector(new THREE.PlaneGeometry(2.0, 0.9), { textureWidth: 768, textureHeight: 346, color: 0xd8dde2, clipBias: 0.003 });
       this.showBodyIn(mirror);
       mirror.rotation.y = -sg * (Math.PI / 2);
       mirror.visible = false;
-      this.add(mirror, X(2.875), 1.62, 1.4);
+      this.add(mirror, X(IN - 0.125), 1.62, 1.4);
       // secador de mãos e lixeira (vale como cesta de papel)
-      this.add(box(0.12, 0.3, 0.26, M.white, 0.04), X(2.84), 1.25, 3.05);
-      this.add(box(0.06, 0.03, 0.12, M.dark, 0.01), X(2.78), 1.08, 3.05);
-      this.makeBin(X(2.6), 3.35, colr);
+      this.add(box(0.12, 0.3, 0.26, M.white, 0.04), X(IN - 0.16), 1.25, 3.05);
+      this.add(box(0.06, 0.03, 0.12, M.dark, 0.01), X(IN - 0.22), 1.08, 3.05);
+      this.makeBin(X(IN - 0.4), 3.35, colr);
 
       // canto do fundo: mictório no masculino, vaso de planta no feminino
       if (i) {
-        this.add(box(0.38, 0.6, 0.3, mat('#fbfaf6', 0.25), 0.12), X(2.3), 0.85, n + 0.25);
-        this.add(box(0.03, 0.3, 0.03, M.metal, 0.005), X(2.3), 1.3, n + 0.12);
-        this.col(X(2.3) - 0.2, n, X(2.3) + 0.2, n + 0.42);
+        this.add(box(0.38, 0.6, 0.3, mat('#fbfaf6', 0.25), 0.12), X(IN - 0.6), 0.85, n + 0.25);
+        this.add(box(0.03, 0.3, 0.03, M.metal, 0.005), X(IN - 0.6), 1.3, n + 0.12);
+        this.col(X(IN - 0.6) - 0.2, n, X(IN - 0.6) + 0.2, n + 0.42);
       } else {
-        this.add(this.makePlant(0.9, 1), X(2.4), 0, n + 0.45);
-        this.col(X(2.4) - 0.25, n + 0.2, X(2.4) + 0.25, n + 0.7);
+        this.add(this.makePlant(0.9, 1), X(IN - 0.6), 0, n + 0.45);
+        this.col(X(IN - 0.6) - 0.25, n + 0.2, X(IN - 0.6) + 0.25, n + 0.7);
       }
 
       // luz do teto
@@ -766,22 +948,26 @@ export class Office {
       const light = new THREE.PointLight('#fff2dc', 2.6, 7, 1.6);
       this.add(light, cx, 2.6, 0.9);
 
-      const a = W(Math.min(outer, X(3)), n);
-      const b = W(Math.max(outer, X(3)), 4);
+      const a = this.F(outer, n);
+      const b = this.F(X(IN), 4);
       this.baths.push({
-        entry: W(cx, 4),
-        out: W(cx, 4.9),
-        stallFront: W(X(1.1), -0.4),
-        stallDoorPos: W(X(1.1), -0.9),
-        hidePos: W(X(0.78), -1.7),
-        peek: W(X(0.778), -1.45, 1.45),
+        entry: this.F(X(1.5), 4),
+        out: this.F(X(1.5), 4.9),
+        inner: this.F(X(1.5), 3),
+        // o referencial gira 180°: quem se esconde olha para o norte (a porta da cabine)
+        hideYaw: 0,
+        stallFront: this.F(X(1.1), -0.4),
+        stallDoorPos: this.F(X(1.1), -0.9),
+        hidePos: this.F(X(0.78), -1.7),
+        peek: this.F(X(0.778), -1.45, 1.45),
         door,
         stallDoor,
-        box: { minX: a.x, maxX: b.x, minZ: a.z, maxZ: b.z },
+        box: { minX: Math.min(a.x, b.x), maxX: Math.max(a.x, b.x), minZ: Math.min(a.z, b.z), maxZ: Math.max(a.z, b.z) },
         mirror,
         light,
       });
-    });
+      this.portals.push([this.F(X(1.5), 4.9), this.F(X(1.5), 3)]);
+    }));
   }
 
   /** Banheiro mais perto de um ponto (mundo). */
@@ -815,10 +1001,10 @@ export class Office {
       const stallT = hiding === b ? 0.35 : near(b.stallDoorPos, 1.25) ? 1 : 0;
       for (const [d, target] of [[b.door, doorT], [b.stallDoor, stallT]] as [SwingDoor, number][]) {
         d.open += (target - d.open) * k;
-        d.group.rotation.y = d.dir * d.open * d.max;
+        d.group.quaternion.copy(d.base).multiply(_swing.setFromAxisAngle(UP, d.dir * d.open * d.max));
       }
       const bx = b.box;
-      b.mirror.visible = eye.x > bx.minX - 0.2 && eye.x < bx.maxX + 0.2 && eye.z > bx.minZ && eye.z < bx.maxZ + 1.2;
+      b.mirror.visible = eye.x > bx.minX - 0.2 && eye.x < bx.maxX + 0.2 && eye.z > bx.minZ - 1.2 && eye.z < bx.maxZ + 1.2;
     }
   }
 
@@ -835,7 +1021,7 @@ export class Office {
     }
     this.city = new City((o, x, y, z) => this.add(o, x, y, z));
     // 12º andar: em volta do escritório é o terraço do prédio (grama, deque e guarda-corpo); a rua fica lá embaixo
-    const T = { x0: -9, x1: 29, z0: -3, z1: 37 };
+    const T = { x0: -6, x1: 35, z0: -8, z1: 37 };
     const ground = new THREE.Mesh(new THREE.PlaneGeometry(T.x1 - T.x0, T.z1 - T.z0), new THREE.MeshStandardMaterial({ color: '#86c46e', roughness: 1 }));
     ground.rotation.x = -Math.PI / 2;
     ground.receiveShadow = true;
@@ -857,7 +1043,7 @@ export class Office {
     this.add(street, MAP.w / 2, -40, MAP.d / 2);
     const walk = new THREE.Mesh(new THREE.PlaneGeometry(40, 4), mat('#d8d0c2', 0.9));
     walk.rotation.x = -Math.PI / 2;
-    this.add(walk, MAP.w / 2, -0.55, 26.5);
+    this.add(walk, MAP.w / 2, -0.55, 28.5);
     for (let i = 0; i < 16; i++) {
       const b = new THREE.Mesh(new THREE.IcosahedronGeometry(0.7 + Math.random() * 0.4, 1), i % 2 ? M.plant : M.plant2);
       b.castShadow = true;
@@ -888,13 +1074,19 @@ export class Office {
     this.sun.shadow.radius = 3;
     this.root.add(this.sun, this.sun.target);
     const geo = new RoundedBoxGeometry(1.3, 0.05, 0.65, 2, 0.02);
-    for (let x = 0; x < 4; x++)
-      for (let z = 0; z < 3; z++) {
-        const p = new THREE.Mesh(geo, M.panel);
-        this.add(p, 1.5 + x * 4.25, 2.97, 7 + z * 4.5);
-        this.panels.push(p);
-      }
-    for (const [x, z] of [[5, 8.5], [15, 8.5], [5, 15], [15, 15], [10, 6.5], [10, 18]]) {
+    const panelAt: [number, number][] = [
+      [12.6, 10.5], [15, 10.5], [17.4, 10.5], [12.6, 14.6], [15, 14.6], [17.4, 14.6],
+      [9.5, 7.1], [12, 7.1], [18, 7.1], [20.5, 7.1],
+      [10.5, -3.5], [15, -1.4], [19.5, -3.5],
+      [25.2, 5.2], [25.2, 8.4],
+    ];
+    for (const [x, z] of panelAt) {
+      const p = new THREE.Mesh(geo, M.panel);
+      this.add(p, x, 2.97, z);
+      this.panels.push(p);
+    }
+    // sala dos jogadores (4), corredor, depósito e copa
+    for (const [x, z] of [[12.6, 11], [17.4, 11], [12.6, 15], [17.4, 15], [15, 7.1], [15, -3.5], [25.2, 6.8]]) {
       const l = new THREE.PointLight('#ffdcae', 7, 11, 1.6);
       this.add(l, x, 2.6, z);
       this.hallLights.push(l);
@@ -916,10 +1108,12 @@ export class Office {
       side: THREE.DoubleSide,
     });
     const dir = new THREE.Vector3().subVectors(this.sun.target.position, this.sun.position).normalize();
-    for (const [x0, x1] of [[2, 7], [9, 13], [15, 18]]) {
+    // pelas janelas da fachada sul da sala dos jogadores
+    const SZ = ROOMS.team.z1;
+    for (const [x0, x1] of [[10.6, 13.4], [13.6, 16.4], [16.6, 19.4]]) {
       const len = 4.4;
       const m = new THREE.Mesh(new THREE.PlaneGeometry(x1 - x0, len), shaftMat);
-      const start = W((x0 + x1) / 2, MAP.d, 1.65);
+      const start = W((x0 + x1) / 2, SZ, 1.65);
       m.position.copy(start.clone().addScaledVector(dir, len / 2));
       m.quaternion.setFromUnitVectors(new THREE.Vector3(0, 1, 0), dir.clone().negate());
       m.userData.noAO = true;
@@ -930,7 +1124,7 @@ export class Office {
     const N = 260;
     const pos = new Float32Array(N * 3);
     for (let i = 0; i < N; i++) {
-      const p = W(1 + Math.random() * 18, 4 + Math.random() * 19.5, 0.3 + Math.random() * 2.5);
+      const p = W(10.3 + Math.random() * 9.4, 8.8 + Math.random() * 8.6, 0.3 + Math.random() * 2.5);
       pos.set([p.x, p.y, p.z], i * 3);
     }
     this.dustBase = pos.slice();
@@ -1025,30 +1219,35 @@ export class Office {
     const bottom = new THREE.Mesh(new THREE.CircleGeometry(0.16, 18), M.dark);
     bottom.rotation.x = -Math.PI / 2;
     this.add(bottom, x, 0.02, z, parent);
-    const p = W(x, z, 0.46);
+    const p = this.F(x, z, 0.46);
     this.bins.push({ rim: p, r: 0.17, hoop: false });
     return p;
   }
 
   // ------------------------------------------------------------------ mesas
   /**
-   * Mesas soltas no salão, em arco em volta da porta do chefe: cada uma gira para que, olhando o centro do monitor,
-   * a porta (e o chefe saindo por ela) apareça de canto, a `DESK_DOOR_SIDE` graus — sem o monitor tapar.
-   * Cada mesa é montada no próprio referencial (`frame`): "parede" virtual em x=0, monitor em x=MON_X virado para +x,
-   * cadeira em x=1,45 (quem senta olha para −x).
+   * Mesas da sala dos jogadores, em C reto viradas para o centro (`DESK_LAYOUT`): quem senta fica de costas para a
+   * parede e vê a porta de vidro e o corredor pela parede de vidro. Cada mesa é montada no próprio referencial
+   * (`frame`): "parede" virtual em x=0 (o lado do centro da sala), monitor em x=MON_X virado para +x, cadeira em
+   * x=1,45 (quem senta olha para −x).
    */
   private buildCubicles() {
     const plates = ['VOCÊ', 'Bia', 'Caio', 'Duda', 'Edu', 'Fê'];
-    const door = this.P.bossDoor;
+    const door = this.P.teamDoor;
     const L = (o: THREE.Object3D, x: number, y: number, z: number, parent: THREE.Object3D) => {
       o.position.set(x, y, z);
       parent.add(o);
       return o;
     };
-    DESK_LAYOUT.forEach(([px, pz, side], idx) => {
+    DESK_LAYOUT.forEach(([px, pz, lx, lz], idx) => {
       const seat = W(px, pz);
-      // olhar = raio até a porta girado; ψ = rotação do referencial (o olhar local é −x)
-      const a = Math.atan2(door.z - seat.z, door.x - seat.x) + side * THREE.MathUtils.degToRad(DESK_DOOR_SIDE);
+      // olhar = para o centro da sala, girado até a porta ficar de canto; ψ = rotação do referencial (o olhar local é −x)
+      const a0 = Math.atan2(lz, lx);
+      const toDoor = Math.atan2(door.z - seat.z, door.x - seat.x);
+      const delta = Math.atan2(Math.sin(toDoor - a0), Math.cos(toDoor - a0));
+      const side = THREE.MathUtils.degToRad(DESK_DOOR_SIDE) * (Math.sign(delta) || 1);
+      const tilt = THREE.MathUtils.clamp(delta - side, -THREE.MathUtils.degToRad(DESK_TILT_MAX), THREE.MathUtils.degToRad(DESK_TILT_MAX));
+      const a = a0 + tilt;
       const psi = Math.atan2(Math.sin(a), -Math.cos(a));
       const g = new THREE.Group();
       g.rotation.y = psi;
@@ -1101,7 +1300,8 @@ export class Office {
       const frame = box(0.03, 0.17, 0.14, M.woodDark, 0.01);
       frame.rotation.z = 0.2;
       L(frame, 0.18, 0.865, far * 0.6, g);
-      if (idx % 2 === 0) L(this.makePlant(0.6, 2), 0.18, 0.78, far * 0.84, g);
+      // o cacto fica perto do monitor: na ponta da mesa ele cortava a linha da mesa de trás até a porta
+      if (idx % 2 === 0) L(this.makePlant(0.6, 2), 0.18, 0.78, far * 0.55, g);
       // luminária de mesa
       L(new THREE.Mesh(new THREE.CylinderGeometry(0.07, 0.08, 0.03, 14), M.dark), 0.12, 0.79, far * 0.86, g);
       const arm1 = box(0.025, 0.36, 0.025, M.dark, 0.008);
@@ -1133,7 +1333,8 @@ export class Office {
       chair.position.copy(seat);
       chair.rotation.y = psi + Math.PI / 2;
       this.root.add(chair);
-      const binW = toW(2.35, -1.75);
+      // lixeira ao lado da cadeira, meio embaixo da ponta da mesa (atrás da cadeira fica o corredor de 1 m)
+      const binW = toW(1.15, -0.72);
       const binP = this.makeBin(binW.x + MAP.ox, binW.z + MAP.oz, '#6c7f96');
       const light = new THREE.PointLight('#bfe0ff', 0.6, 3.2, 1.6);
       L(light, MON_X + 0.45, 1.15, 0, g);
@@ -1191,12 +1392,22 @@ export class Office {
    * estante de troféus, minigolfe).
    */
   private buildBossRoom() {
-    const n = -MAP.north;
+    this.inFrame(BOSS_FRAME.rot, BOSS_FRAME.tx, BOSS_FRAME.tz, () => {
+      this.buildBossInterior();
+      // aparador do aquário, encostado na parede da porta (no referencial antigo da sala)
+      this.add(box(0.85, 0.74, 0.48, M.woodDark, 0.03), 7.78, 0.37, 3.25);
+      this.col(7.35, 3.0, 8.21, 3.5);
+    });
+  }
+
+  /** Interior da sala do chefe, no referencial antigo (x 3–13, z −2,6–4, porta em x = 10 na parede z = 4). */
+  private buildBossInterior() {
+    const n = -2.6;
     const gold = mat('#ffd23f', 0.3, 0.8);
     const leather = mat('#6b2f1f', 0.45);
     const velvet = mat('#7a2238', 0.85);
     const marble = mat('#efe9df', 0.2, 0.05);
-    const D = this.daisBox;
+    const D = DAIS_OLD;
     const flat = (w: number, d: number, m: THREE.Material, x: number, y: number, z: number) => {
       const p = new THREE.Mesh(new THREE.PlaneGeometry(w, d), m);
       p.rotation.x = -Math.PI / 2;
@@ -1346,11 +1557,18 @@ export class Office {
       this.add(new THREE.Mesh(new THREE.SphereGeometry(0.06, 10, 8), M.lampGlow), 7.4 + Math.cos(a) * 0.42, 2.5, 0.6 + Math.sin(a) * 0.42);
     }
     this.add(new THREE.PointLight('#ffd9a0', 6, 10, 1.6), 7.4, 2.3, 0.6);
-    // bandeja do café: fica na frente da porta, do lado de fora da sala
-    this.add(box(0.5, 0.95, 0.4, M.white, 0.03), 8.4, 0.475, 4.55);
-    this.add(box(0.55, 0.04, 0.42, M.metal, 0.02), 8.4, 0.97, 4.55);
-    this.add(makeSign({ text: 'BANDEJA', sub: 'do café do chefe', icon: 'tray', accent: '#ffd23f', theme: 'blue', w: 0.46, h: 0.15 }), 8.4, 0.72, 4.77);
-    this.col(8.15, 4.35, 8.65, 4.75);
+  }
+
+
+  // ------------------------------------------------------------------ corredor
+  /** Corredor (planta z 5,6–8,6): bandeja, agenda, relógio, câmera do chefe, cabideiro e lixeiras. */
+  private buildCorridor() {
+    // bandeja do café: na parede norte do corredor, na ponta do bloco oeste (junto da passagem A)
+    this.add(box(0.5, 0.95, 0.4, M.white, 0.03), 10.5, 0.475, 5.92);
+    this.add(box(0.55, 0.04, 0.42, M.metal, 0.02), 10.5, 0.97, 5.92);
+    this.add(makeSign({ text: 'BANDEJA', sub: 'do café do chefe', icon: 'tray', accent: '#ffd23f', theme: 'blue', w: 0.46, h: 0.15 }), 10.5, 0.72, 6.14);
+    this.col(10.25, 5.7, 10.75, 6.12);
+    // quadro da agenda (o branco das metas) na mesma parede, entre a porta do chefe e a bandeja
     const wb = document.createElement('canvas');
     wb.width = 512;
     wb.height = 320;
@@ -1358,8 +1576,8 @@ export class Office {
     wtex.colorSpace = THREE.SRGBColorSpace;
     this.whiteboard = { canvas: wb, ctx: wb.getContext('2d')!, tex: wtex };
     this.drawWhiteboard(['BOSS KEY S.A.', 'Metas da semana:', '• SINERGIA', '• FOCO', '• ☕']);
-    this.add(new THREE.Mesh(new THREE.PlaneGeometry(2.2, 1.375), new THREE.MeshStandardMaterial({ map: wtex, color: '#d6d1c6', roughness: 0.9 })), 4.6, 1.65, 4.12);
-    this.add(box(2.32, 1.48, 0.04, M.metal, 0.02), 4.6, 1.65, 4.09);
+    this.add(new THREE.Mesh(new THREE.PlaneGeometry(2.2, 1.375), new THREE.MeshStandardMaterial({ map: wtex, color: '#d6d1c6', roughness: 0.9 })), 8.9, 1.65, 5.735);
+    this.add(box(2.32, 1.48, 0.04, M.metal, 0.02), 8.9, 1.65, 5.705);
     const clock = new THREE.Group();
     const face = new THREE.Mesh(new THREE.CylinderGeometry(0.32, 0.32, 0.05, 32), M.white);
     face.rotation.x = Math.PI / 2;
@@ -1382,7 +1600,8 @@ export class Office {
     this.clockHour.position.z = 0.04;
     this.clockMin.position.z = 0.05;
     clock.add(this.clockHour, this.clockMin);
-    this.add(clock, 12.5, 2.55, 4.14);
+    // relógio do corredor: em cima da mesa do carimbo, na parede norte do corredor
+    this.add(clock, 21.95, 2.55, 5.74);
     this.secCam = new THREE.Group();
     const body = box(0.18, 0.14, 0.32, M.white, 0.03);
     body.rotation.x = 0.5;
@@ -1395,27 +1614,54 @@ export class Office {
     arm.position.y = 0.1;
     this.secCam.add(body, lens, led, arm);
     this.secCam.visible = false;
-    this.add(this.secCam, 10, 2.8, 4.5);
-    // câmera da copa (truque do chefe): pendurada na meia-parede, olhando para a copa; a luz acende quando grava
+    // em cima da porta do chefe, do lado do corredor, olhando para o leste (corredor e a sala dos jogadores)
+    this.secCam.rotation.y = Math.PI / 2;
+    this.add(this.secCam, 7.95, 2.8, 7.6);
+    // câmera da copa (truque do chefe): no canto da copa junto da porta, olhando para dentro; a luz acende quando grava
     this.copaCam = this.secCam.clone();
     this.copaRecMat = new THREE.MeshBasicMaterial({ color: '#3a1010', toneMapped: false });
     (this.copaCam.children[2] as THREE.Mesh).material = this.copaRecMat;
     this.copaCam.visible = false;
     this.copaCam.userData.dynamic = true;
-    this.add(this.copaCam, 10, 2.9, 19.6);
+    this.add(this.copaCam, 22.8, 2.9, 3.4);
+    // cabideiro dentro da sala dos jogadores, no canto junto da porta de vidro (o casaco vai para a cadeira)
+    const wood = M.woodDark;
+    const cx = 19.55;
+    const cz = 9.1;
+    this.add(new THREE.Mesh(new THREE.CylinderGeometry(0.03, 0.035, 1.8, 10), wood), cx, 0.9, cz);
+    for (let i = 0; i < 3; i++) {
+      const foot = box(0.4, 0.04, 0.05, wood, 0.01);
+      foot.rotation.y = (i / 3) * Math.PI;
+      this.add(foot, cx, 0.03, cz);
+    }
+    for (let i = 0; i < 4; i++) this.add(new THREE.Mesh(new THREE.SphereGeometry(0.03, 8, 6), wood), cx + Math.cos(i * 1.57) * 0.12, 1.72, cz + Math.sin(i * 1.57) * 0.12);
+    const coat = box(0.32, 0.75, 0.14, mat('#c7a27a', 0.9), 0.06);
+    coat.rotation.y = 0.4;
+    this.add(coat, cx + 0.08, 1.3, cz + 0.06);
+    this.add(new THREE.Mesh(new THREE.CylinderGeometry(0.012, 0.012, 0.9, 6), M.dark), cx - 0.12, 0.48, cz - 0.05);
+    this.add(new THREE.Mesh(new THREE.ConeGeometry(0.07, 0.6, 8), mat('#e5484d', 0.6)), cx - 0.12, 0.62, cz - 0.05);
+    this.col(cx - 0.2, cz - 0.2, cx + 0.2, cz + 0.2);
+    // lixeira (na frente do elevador, ao lado da passagem A) e plantas nas pontas
+    this.makeBin(13.5, 5.95, PAL.teal);
+    for (const [x, z, k] of [[22.2, 5.9, 0], [12.2, 8.15, 1]] as const) {
+      this.add(this.makePlant(1, k), x, 0, z);
+      this.col(x - 0.2, z - 0.2, x + 0.2, z + 0.2);
+    }
   }
 
-  /** Tablado da sala do chefe (planta). */
-  private readonly daisBox = { x0: 7.6, x1: 12.4, z0: -MAP.north + 0.1, z1: -0.15 };
-  /** Gaveta trancada da escrivaninha do chefe: `k` = quanto está aberta (anima até `target`). */
-  bossDrawer!: { group: THREE.Group; front: THREE.Object3D[]; gold: THREE.Object3D; z0: number; k: number; target: number };
+  /** Tablado da sala do chefe (planta nova). */
+  private readonly daisBox = (() => {
+    const a = bossW(DAIS_OLD.x0, DAIS_OLD.z0);
+    const b = bossW(DAIS_OLD.x1, DAIS_OLD.z1);
+    return { x0: Math.min(a.x, b.x), x1: Math.max(a.x, b.x), z0: Math.min(a.z, b.z), z1: Math.max(a.z, b.z) };
+  })();
+  /** Gaveta trancada da escrivaninha do chefe: `k` = quanto está aberta (anima até `target`), andando em `dir`. */
+  bossDrawer!: { group: THREE.Group; front: THREE.Object3D[]; gold: THREE.Object3D; base: THREE.Vector3; dir: THREE.Vector3; k: number; target: number };
 
   /** Quanto o chão sobe no ponto (mundo): o tablado do chefe. */
   daisY(p: THREE.Vector3) {
     const D = this.daisBox;
-    const x = p.x + MAP.ox;
-    const z = p.z + MAP.oz;
-    return x > D.x0 && x < D.x1 && z > D.z0 && z < D.z1 ? DAIS_H : 0;
+    return p.x > D.x0 && p.x < D.x1 && p.z > D.z0 && p.z < D.z1 ? DAIS_H : 0;
   }
 
   /**
@@ -1423,8 +1669,9 @@ export class Office {
    * contorna pelo corredor do leste (entre a mesa e a parede). Termina em `home`.
    */
   bossRoute(home: THREE.Vector3) {
-    if (home.z + MAP.oz > -0.2) return [home.clone()];
-    return [W(12.2, 0.4), W(12.2, -1.85), home.clone()];
+    // atrás da escrivaninha = antigo z < −0,2 = planta x < 3,3
+    if (home.x + MAP.ox > 3.3) return [home.clone()];
+    return [bossW(12.2, 0.4), bossW(12.2, -1.85), home.clone()];
   }
 
   /** Gaveta de cima do gaveteiro direito, do lado do trono: abre para o norte e mostra o grampeador de ouro. */
@@ -1471,7 +1718,8 @@ export class Office {
     g.traverse((o) => ((o as THREE.Mesh).castShadow = true));
     g.userData.dynamic = true;
     this.add(g, 11.15, 0.93, -1.293);
-    this.bossDrawer = { group: g, front: [front, handle, lock], gold: st, z0: g.position.z, k: 0, target: 0 };
+    const dir = new THREE.Vector3(0, 0, -1).applyQuaternion(this.frameT?.q ?? new THREE.Quaternion());
+    this.bossDrawer = { group: g, front: [front, handle, lock], gold: st, base: g.position.clone(), dir, k: 0, target: 0 };
   }
 
   /** Gaveta do chefe: `open` 0–1 (anima sozinha) e se o grampeador de ouro está lá dentro. */
@@ -1484,7 +1732,7 @@ export class Office {
     const d = this.bossDrawer;
     if (Math.abs(d.target - d.k) < 0.001) return;
     d.k += (d.target - d.k) * Math.min(1, dt * 6);
-    d.group.position.z = d.z0 - d.k * 0.42;
+    d.group.position.copy(d.base).addScaledVector(d.dir, d.k * 0.42);
   }
 
   /** Luz da câmera da copa: vermelha = gravando. */
@@ -1506,9 +1754,9 @@ export class Office {
   /** Armários (esconderijo dos itens de missão): onde se fica de pé para usar e a porta (abre ao guardar). */
   readonly lockers: { pos: THREE.Vector3; mark: THREE.Vector3; door: THREE.Group; label: string }[] = [];
 
-  /** Armários de metal nas paredes laterais (v0.9): guardam o que foi roubado. Cada um tem um número. */
+  /** Armários de metal na parede oeste do depósito (v0.9): guardam o que foi roubado. Cada um tem um número. */
   private buildLockers() {
-    const spots: [number, number, 1 | -1][] = [[0.3, 14.2, 1], [19.7, 14.2, -1], [0.3, 17.1, 1], [19.7, 6.9, -1]];
+    const spots: [number, number, 1 | -1][] = [[7.85, -6.0, 1], [7.85, -5.1, 1], [7.85, -4.2, 1], [7.85, -3.3, 1]];
     const colors = ['#5b8def', '#3ddc97', '#ff8a3d', '#b07cff'];
     spots.forEach(([x, z, face], i) => {
       const g = new THREE.Group();
@@ -1531,14 +1779,14 @@ export class Office {
       g.add(body, door);
       g.rotation.y = face > 0 ? 0 : Math.PI;
       g.traverse((o) => ((o as THREE.Mesh).castShadow = true));
-      this.add(g, x + face * 0.0, 0, z);
+      this.add(g, x, 0, z);
       const num = makeSign({ text: `${i + 1}`, accent: colors[i], theme: 'light', w: 0.16, h: 0.16 });
       num.rotation.y = face > 0 ? Math.PI / 2 : -Math.PI / 2;
       this.add(num, x + face * 0.29, 1.62, z);
       this.col(x - 0.28, z - 0.3, x + 0.28, z + 0.3);
       this.lockers.push({ pos: W(x + face * 0.95, z), mark: W(x + face * 0.4, z, 2.2), door, label: `armário ${i + 1}` });
     });
-    // arquivo de aço com 4 gavetas coloridas (pauta "arquivar pastas")
+    // arquivo de aço com 4 gavetas coloridas (pauta "arquivar pastas"), na parede sul do depósito
     const file = new THREE.Group();
     const steel = mat('#9aa3b5', 0.35, 0.6);
     const shell = box(1.0, 1.3, 0.6, steel, 0.03);
@@ -1550,14 +1798,15 @@ export class Office {
       file.add(d);
     });
     file.traverse((o) => ((o as THREE.Mesh).castShadow = true));
-    this.add(file, 12.6, 0, 19.35);
-    this.add(makeSign({ text: 'ARQUIVO', sub: 'pastas por cor', accent: '#9aa3b5', theme: 'light', w: 0.5, h: 0.14 }), 12.6, 1.45, 19.04);
-    this.col(12.1, 19.05, 13.1, 19.65);
+    this.add(file, 9.6, 0, -0.42);
+    const fs = makeSign({ text: 'ARQUIVO', sub: 'pastas por cor', accent: '#9aa3b5', theme: 'light', w: 0.5, h: 0.14 });
+    fs.rotation.y = Math.PI;
+    this.add(fs, 9.6, 1.45, -0.73);
+    this.col(9.1, -0.72, 10.1, -0.12);
   }
 
-  /** Arquivo de aço do corredor (pauta "arquivar pastas"): onde se fica para arquivar. */
-  readonly filePos = W(12.6, 18.55);
-
+  /** Arquivo de aço do depósito (pauta "arquivar pastas"): onde se fica para arquivar. */
+  readonly filePos = W(9.6, -1.25);
   /** Porta do armário `i`: 0 = fechada, 1 = aberta. */
   setLocker(i: number, open: number) {
     const l = this.lockers[i];
@@ -1565,13 +1814,11 @@ export class Office {
   }
 
   /** Onde o aquário do chefe mora (em cima do aparador da sala dele, perto da porta). */
-  readonly aquariumStand = W(7.78, 3.25, 0.76);
+  readonly aquariumStand = bossW(7.78, 3.25, 0.76);
 
   // ------------------------------------------------------------------ distrações (rádio, alarme)
   private buildDistractions() {
-    // aparador do aquário, dentro da sala do chefe, encostado na parede da frente
-    this.add(box(0.85, 0.74, 0.48, M.woodDark, 0.03), 7.78, 0.37, 3.25);
-    this.col(7.35, 3.0, 8.21, 3.5);
+    // (o aparador do aquário é montado com a sala do chefe)
     // rádio vermelho em cima do aparador da TV
     const radio = new THREE.Group();
     radio.add(box(0.44, 0.26, 0.17, mat('#e5484d', 0.55), 0.05));
@@ -1590,7 +1837,7 @@ export class Office {
     radio.rotation.y = Math.PI;
     radio.traverse((o) => ((o as THREE.Mesh).castShadow = true));
     radio.userData.dynamic = true;
-    this.add(radio, 16.25, 0.63, 20.6);
+    this.add(radio, 26.0, 0.63, 11.35);
     // alarme de incêndio: caixa vermelha na parede da frente, à esquerda do quadro da agenda (à vista de quem sai da sala do chefe)
     const alarm = new THREE.Group();
     alarm.add(box(0.26, 0.34, 0.08, mat('#d42a2a', 0.45), 0.03));
@@ -1601,10 +1848,14 @@ export class Office {
     lamp.position.set(0, 0.2, 0.02);
     alarm.add(lever, lamp);
     alarm.userData.dynamic = true;
-    this.add(alarm, 2.85, 1.35, 4.1);
-    this.add(makeSign({ text: 'INCÊNDIO', sub: 'puxe a alavanca', accent: '#e5484d', theme: 'light', w: 0.34, h: 0.12 }), 2.85, 1.82, 4.1);
+    // na parede do banheiro feminino que dá para o corredor, ao lado da porta da copa
+    alarm.rotation.y = Math.PI;
+    this.add(alarm, 22.05, 1.35, 8.48);
+    const alarmSign = makeSign({ text: 'INCÊNDIO', sub: 'puxe a alavanca', accent: '#e5484d', theme: 'light', w: 0.34, h: 0.12 });
+    alarmSign.rotation.y = Math.PI;
+    this.add(alarmSign, 22.05, 1.82, 8.48);
     this.alarmLight = new THREE.PointLight('#ff3030', 0, 14, 1.6);
-    this.add(this.alarmLight, 10, 2.6, 10);
+    this.add(this.alarmLight, 15, 2.6, 11);
   }
 
   // ------------------------------------------------------------------ elevador
@@ -1804,25 +2055,25 @@ export class Office {
     tex.needsUpdate = true;
   }
 
-  // ------------------------------------------------------------------ salão central
+  // ------------------------------------------------------------------ sala dos jogadores: mesa de reunião no meio do C
   private buildCenter() {
-    // mesa de reunião média (4 × 1,6 m) entre os pilares, com corredor livre em volta
-    const mx = 10;
-    const mz = 11.5;
-    const rug = new THREE.Mesh(new THREE.PlaneGeometry(6, 3.8), mat('#f2c38a', 0.95));
+    // mesa de reunião pequena (2,4 × 1,2 m) com quatro cadeiras: sobra ~1 m até as mesas de cada lado
+    const mx = 15;
+    const mz = 12.4;
+    const rug = new THREE.Mesh(new THREE.PlaneGeometry(3.4, 2.4), mat('#f2c38a', 0.95));
     rug.rotation.x = -Math.PI / 2;
     rug.receiveShadow = true;
     this.add(rug, mx, 0.006, mz);
-    this.add(box(4, 0.08, 1.6, M.wood, 0.05), mx, 0.75, mz);
-    for (const [dx, dz] of [[-1.75, -0.6], [1.75, -0.6], [-1.75, 0.6], [1.75, 0.6]]) this.add(box(0.1, 0.71, 0.1, M.dark, 0.03), mx + dx, 0.355, mz + dz);
-    this.col(mx - 2, mz - 0.8, mx + 2, mz + 0.8, false, 0.79);
-    for (let i = 0; i < 3; i++)
+    this.add(box(2.4, 0.08, 1.2, M.wood, 0.05), mx, 0.75, mz);
+    for (const [dx, dz] of [[-1.1, -0.48], [1.1, -0.48], [-1.1, 0.48], [1.1, 0.48]]) this.add(box(0.1, 0.71, 0.1, M.dark, 0.03), mx + dx, 0.355, mz + dz);
+    this.col(mx - 1.2, mz - 0.6, mx + 1.2, mz + 0.6, false, 0.79);
+    for (let i = 0; i < 2; i++)
       for (const s of [-1, 1]) {
         const ch = this.makeChair(CHAIR_COLORS[(i * 2 + (s > 0 ? 1 : 0)) % 6]);
-        this.add(ch, mx - 1.3 + i * 1.3, 0, mz + s * 1.15);
+        this.add(ch, mx - 0.6 + i * 1.2, 0, mz + s * 1.15);
         ch.rotation.y = s > 0 ? Math.PI : 0;
       }
-    this.add(box(0.36, 0.02, 0.25, M.metal, 0.01), mx - 0.9, 0.8, mz - 0.25);
+    this.add(box(0.36, 0.02, 0.25, M.metal, 0.01), mx - 0.7, 0.8, mz - 0.25);
     // viva-voz da reunião relâmpago
     const spk = new THREE.Mesh(new THREE.CylinderGeometry(0.17, 0.2, 0.05, 3), M.dark);
     this.add(spk, mx, 0.815, mz);
@@ -1832,29 +2083,25 @@ export class Office {
     }
     const lapScreen = box(0.36, 0.24, 0.015, M.dark, 0.01);
     lapScreen.rotation.x = -0.3;
-    this.add(lapScreen, mx - 0.9, 0.92, mz - 0.39);
-    for (let i = 0; i < 3; i++) this.add(new THREE.Mesh(new THREE.CylinderGeometry(0.045, 0.04, 0.1, 12), mat(['#ffd23f', '#ff8a3d', '#4da3ff'][i], 0.4)), mx + 0.4 + i * 0.5, 0.84, mz + (i % 2 ? 0.35 : -0.3));
-    for (const x of [mx - 1, mx + 1]) {
+    this.add(lapScreen, mx - 0.7, 0.92, mz - 0.39);
+    for (let i = 0; i < 2; i++) this.add(new THREE.Mesh(new THREE.CylinderGeometry(0.045, 0.04, 0.1, 12), mat(['#ffd23f', '#ff8a3d'][i], 0.4)), mx + 0.45 + i * 0.4, 0.84, mz + (i % 2 ? 0.3 : -0.25));
+    for (const x of [mx - 0.7, mx + 0.7]) {
       this.add(new THREE.Mesh(new THREE.CylinderGeometry(0.008, 0.008, 0.95), M.dark), x, 2.52, mz);
       this.add(new THREE.Mesh(new THREE.ConeGeometry(0.32, 0.28, 24, 1, true), mat(PAL.teal, 0.5, 0, { side: THREE.DoubleSide })), x, 1.92, mz);
       this.add(new THREE.Mesh(new THREE.SphereGeometry(0.085, 12, 8), M.lampGlow), x, 1.8, mz);
       this.add(new THREE.PointLight('#ffcf8a', 3, 4.5, 1.8), x, 1.7, mz);
     }
-    // (o pilar de [15, 6] foi tirado: a cabine do elevador chega até z = ELEV_F e a porta dá para esse lugar)
-    for (const [cx, cz] of [[5, 6], [5, 17], [15, 17]]) {
-      this.add(box(0.8, 3, 0.8, M.wallPlain, 0.05), cx, 1.5, cz);
-      this.add(box(0.86, 0.12, 0.86, M.base, 0.02), cx, 0.06, cz);
-      this.add(box(0.84, 0.06, 0.84, mat(PAL.teal, 0.6), 0.01), cx, 1.08, cz);
-      this.col(cx - 0.4, cz - 0.4, cx + 0.4, cz + 0.4, true);
-    }
   }
 
-  // ------------------------------------------------------------------ cozinha (fica na descompressão)
+  // ------------------------------------------------------------------ cozinha (copa ao norte, descompressão ao sul)
   private buildKitchen() {
-    this.add(box(7.6, 0.9, 0.7, mat('#fff6e6', 0.55), 0.04), 5.8, 0.45, 22.55);
-    this.add(box(7.7, 0.06, 0.78, mat('#3b4258', 0.3), 0.02), 5.8, 0.93, 22.55);
-    for (let i = 0; i < 6; i++) this.add(box(1.15, 0.7, 0.02, mat(i % 2 ? '#ffb4a2' : '#9be3c4', 0.6), 0.02), 2.65 + i * 1.26, 0.45, 22.19);
-    this.col(2.0, 22.2, 9.6, 22.9);
+    const LZ = ROOMS.loungeZ;
+    // balcão encostado na meia-parede, do lado da copa: a frente fica para o norte
+    const cz = LZ - 0.45;
+    this.add(box(3.7, 0.9, 0.7, mat('#fff6e6', 0.55), 0.04), 26.05, 0.45, cz);
+    this.add(box(3.8, 0.06, 0.78, mat('#3b4258', 0.3), 0.02), 26.05, 0.93, cz);
+    for (let i = 0; i < 3; i++) this.add(box(1.15, 0.7, 0.02, mat(i % 2 ? '#ffb4a2' : '#9be3c4', 0.6), 0.02), 24.8 + i * 1.26, 0.45, cz - 0.36);
+    this.col(24.2, cz - 0.35, 27.9, cz + 0.35);
     const cm = new THREE.Group();
     const cmBody = box(0.5, 0.65, 0.45, mat('#30374d', 0.4), 0.06);
     cmBody.position.y = 0.33;
@@ -1865,25 +2112,26 @@ export class Office {
     const cmLight = new THREE.Mesh(new THREE.SphereGeometry(0.025, 8, 6), new THREE.MeshBasicMaterial({ color: '#3ddc97', toneMapped: false }));
     cmLight.position.set(0.16, 0.55, -0.23);
     cm.add(cmBody, cmTop, spout, cmLight);
-    this.add(cm, 4.0, 0.96, 22.55);
+    this.add(cm, 25.0, 0.96, cz);
     const sign = makeSign({ text: 'CAFÉ', sub: 'combustível corporativo', icon: 'coffee', accent: '#b5562b', theme: 'dark', w: 0.74, h: 0.22 });
-    this.add(sign, 4.0, 1.85, 22.4);
-    for (let i = 0; i < 3; i++) this.add(new THREE.Mesh(new THREE.CylinderGeometry(0.07, 0.07, 0.18, 14), mat(['#ffd23f', '#ff8a3d', '#4da3ff'][i], 0.4)), 5.0 + i * 0.22, 1.05, 22.7);
-    this.add(new THREE.Mesh(new THREE.SphereGeometry(0.2, 16, 8, 0, Math.PI * 2, Math.PI / 2, Math.PI / 2), M.white), 8.0, 1.16, 22.6);
-    for (let i = 0; i < 5; i++) this.add(new THREE.Mesh(new THREE.SphereGeometry(0.07, 10, 8), mat(['#ff6b6b', '#ffd23f', '#7bd17a'][i % 3], 0.5)), 7.9 + (i % 3) * 0.08, 1.06 + Math.floor(i / 3) * 0.07, 22.55 + (i % 2) * 0.08);
-    // geladeira encostada no canto (parede oeste + fachada sul), porta virada para o leste
+    sign.rotation.y = Math.PI;
+    this.add(sign, 25.0, 1.85, cz + 0.2);
+    for (let i = 0; i < 3; i++) this.add(new THREE.Mesh(new THREE.CylinderGeometry(0.07, 0.07, 0.18, 14), mat(['#ffd23f', '#ff8a3d', '#4da3ff'][i], 0.4)), 25.6 + i * 0.22, 1.05, cz + 0.15);
+    this.add(new THREE.Mesh(new THREE.SphereGeometry(0.2, 16, 8, 0, Math.PI * 2, Math.PI / 2, Math.PI / 2), M.white), 24.5, 1.16, cz + 0.05);
+    for (let i = 0; i < 5; i++) this.add(new THREE.Mesh(new THREE.SphereGeometry(0.07, 10, 8), mat(['#ff6b6b', '#ffd23f', '#7bd17a'][i % 3], 0.5)), 24.4 + (i % 3) * 0.08, 1.06 + Math.floor(i / 3) * 0.07, cz + (i % 2) * 0.08);
+    // geladeira na parede leste, ao lado do balcão, porta virada para o oeste
     const fridgeMat = mat('#dff3ff', 0.3, 0.1);
-    this.add(box(0.72, 1.9, 0.8, fridgeMat, 0.08), 0.47, 0.95, 23.48);
-    this.add(box(0.02, 0.012, 0.76, mat('#b9cfdf', 0.4), 0), 0.84, 1.32, 23.48);
-    for (const [y, h] of [[1.0, 0.4], [1.55, 0.22]] as const) this.add(box(0.03, h, 0.03, M.metal, 0), 0.86, y, 23.16);
+    this.add(box(0.72, 1.9, 0.8, fridgeMat, 0.08), 27.48, 0.95, 9.55);
+    this.add(box(0.012, 0.02, 0.68, mat('#b9cfdf', 0.4), 0), 27.07, 1.32, 9.55);
+    for (const [y, h] of [[1.0, 0.4], [1.55, 0.22]] as const) this.add(box(0.03, h, 0.03, M.metal, 0), 27.06, y, 9.25);
     for (let i = 0; i < 4; i++) {
       const mg = new THREE.Mesh(new THREE.PlaneGeometry(0.1, 0.1), mat(['#ff6b6b', '#ffd23f', '#4da3ff', '#3ddc97'][i], 0.6, 0, { side: THREE.DoubleSide }));
-      mg.rotation.y = Math.PI / 2;
+      mg.rotation.y = -Math.PI / 2;
       mg.rotation.z = (i - 1.5) * 0.2;
-      this.add(mg, 0.835, 1.15 + (i % 2) * 0.16, 23.3 + i * 0.12);
+      this.add(mg, 27.075, 1.15 + (i % 2) * 0.16, 9.35 + i * 0.12);
     }
-    this.col(0.1, 23.08, 0.83, 23.9, true);
-    // pizza em cima do balcão (sem mesa nem banquetas)
+    this.col(27.12, 9.15, 27.9, 9.95, true);
+    // pizza em cima do balcão
     this.pizzaGroup = new THREE.Group();
     const boxMat = mat('#d7b98a', 0.8);
     this.pizzaGroup.add(box(0.7, 0.04, 0.7, boxMat, 0.01));
@@ -1907,55 +2155,59 @@ export class Office {
       this.pizzaSlices.push(s);
     }
     this.pizzaGroup.visible = false;
-    this.add(this.pizzaGroup, 7.6, 0.92, 22.55);
-    // disjuntor (parede oeste, perto da cozinha)
+    this.add(this.pizzaGroup, 27.0, 0.92, cz);
+    // disjuntor (parede oeste da copa, perto da porta)
     const brk = box(0.12, 0.55, 0.4, mat('#9aa6b6', 0.5, 0.3), 0.02);
-    this.add(brk, 0.16, 1.5, 22.4);
+    this.add(brk, 22.66, 1.5, 4.0);
     this.breakerLight = new THREE.Mesh(new THREE.SphereGeometry(0.03, 8, 6), new THREE.MeshBasicMaterial({ color: '#3ddc97', toneMapped: false }));
-    this.add(this.breakerLight, 0.24, 1.68, 22.4);
+    this.add(this.breakerLight, 22.74, 1.68, 4.0);
     const bs = makeSign({ text: 'DISJUNTOR', icon: 'bolt', accent: '#1b2233', theme: 'yellow', w: 0.42, h: 0.12, glow: 0.2 });
     bs.rotation.y = Math.PI / 2;
-    this.add(bs, 0.12, 1.1, 22.4);
-    // bebedouro
+    this.add(bs, 22.62, 1.1, 4.0);
+    // bebedouro no canto nordeste
     const wc = new THREE.Group();
     const wcb = box(0.4, 1.0, 0.4, M.white, 0.05);
     wcb.position.y = 0.5;
     const jug = new THREE.Mesh(new THREE.CylinderGeometry(0.15, 0.15, 0.45, 16), new THREE.MeshStandardMaterial({ color: '#7cc8ff', roughness: 0.1, transparent: true, opacity: 0.6 }));
     jug.position.y = 1.25;
     wc.add(wcb, jug);
-    this.add(wc, 0.4, 0, 21.2);
-    this.col(0.2, 21.0, 0.6, 21.4);
+    this.add(wc, 27.55, 0, 3.55);
+    this.col(27.35, 3.35, 27.75, 3.75);
+    // mesa de refeição com quatro cadeiras (no meio da copa, longe da porta)
+    this.add(box(1.6, 0.06, 0.9, M.wood, 0.03), 24.9, 0.75, 6.4);
+    for (const [dx, dz] of [[-0.7, -0.35], [0.7, -0.35], [-0.7, 0.35], [0.7, 0.35]]) this.add(box(0.06, 0.72, 0.06, M.dark, 0.02), 24.9 + dx, 0.36, 6.4 + dz);
+    this.col(24.1, 5.95, 25.7, 6.85, false, 0.78);
+    for (const [x, z, yaw] of [[24.4, 5.65, 0], [25.4, 5.65, 0], [24.4, 7.15, Math.PI], [25.4, 7.15, Math.PI]] as const) {
+      const ch = this.makeChair(['#ff8a3d', '#4da3ff', '#3ddc97', '#ffd23f'][Math.round(x + z) % 4]);
+      ch.rotation.y = yaw;
+      this.add(ch, x, 0, z);
+    }
   }
 
-  /** Impressora e mesa do carimbo no salão, de costas para a meia-parede da descompressão. */
+  /** Impressora e mesa do carimbo no corredor, de costas para a parede norte (o bloco leste), viradas para o sul. */
   private buildPrinter() {
-    const [px, pz, sx] = [7.6, 19.55, 9.8];
+    const [px, pz, sx] = [20.6, 5.95, 21.95];
     this.add(box(1.2, 0.75, 0.7, M.white, 0.03), px, 0.375, pz);
     this.add(box(0.9, 0.45, 0.6, mat('#e8ecf1', 0.4), 0.06), px, 0.98, pz);
     this.add(box(0.92, 0.05, 0.62, M.dark, 0.02), px, 1.22, pz);
-    this.add(box(0.5, 0.02, 0.35, M.white, 0), px, 1.0, pz - 0.4);
+    this.add(box(0.5, 0.02, 0.35, M.white, 0), px, 1.0, pz + 0.4);
     this.printerLight = new THREE.Mesh(new THREE.SphereGeometry(0.03, 8, 6), new THREE.MeshBasicMaterial({ color: '#3ddc97', toneMapped: false }));
-    this.add(this.printerLight, px + 0.35, 1.12, pz - 0.3);
+    this.add(this.printerLight, px - 0.35, 1.12, pz + 0.3);
     this.col(px - 0.7, pz - 0.35, px + 0.7, pz + 0.35);
-    this.add(box(1.0, 0.75, 0.6, M.wood, 0.03), sx, 0.375, pz + 0.05);
-    this.add(new THREE.Mesh(new THREE.CylinderGeometry(0.05, 0.07, 0.15, 12), M.red), sx, 0.83, pz - 0.05);
-    this.col(sx - 0.5, pz - 0.25, sx + 0.5, pz + 0.35);
-    // placa num suporte sobre o tampo da meia-parede
-    this.add(box(0.03, 0.3, 0.03, M.metal, 0.005), px, 1.31, 20);
+    this.add(box(1.0, 0.75, 0.6, M.wood, 0.03), sx, 0.375, pz);
+    this.add(new THREE.Mesh(new THREE.CylinderGeometry(0.05, 0.07, 0.15, 12), M.red), sx, 0.83, pz + 0.05);
+    this.col(sx - 0.5, pz - 0.3, sx + 0.5, pz + 0.3);
     const s = makeSign({ text: 'IMPRESSORA', sub: 'trava às terças (e às vezes nos outros dias)', icon: 'printer', accent: '#3aa6a0', theme: 'dark', w: 0.92, h: 0.26 });
-    s.rotation.y = Math.PI;
-    this.add(s, px, 1.55, 19.97);
-    const s2 = s.clone();
-    s2.rotation.y = 0;
-    this.add(s2, px, 1.55, 20.03);
+    this.add(s, px, 1.62, 5.74);
   }
 
-  // ------------------------------------------------------------------ sala de descompressão
+  // ------------------------------------------------------------------ sala de descompressão (sul da cozinha)
   private buildLounge() {
-    const rug = new THREE.Mesh(new THREE.CircleGeometry(1.6, 48), new THREE.MeshStandardMaterial({ map: rugTex('#ff8a3d', '#ffd23f', '#fff6e6'), roughness: 0.95 }));
+    const LZ = ROOMS.loungeZ;
+    const rug = new THREE.Mesh(new THREE.CircleGeometry(1.5, 48), new THREE.MeshStandardMaterial({ map: rugTex('#ff8a3d', '#ffd23f', '#fff6e6'), roughness: 0.95 }));
     rug.rotation.x = -Math.PI / 2;
     rug.receiveShadow = true;
-    this.add(rug, 15.5, 0.008, 22.1);
+    this.add(rug, 25.25, 0.008, 13.0);
     const sofaMat = mat('#4da3ff', 0.85);
     const sofa = new THREE.Group();
     const seatB = box(3.0, 0.42, 0.95, sofaMat, 0.15);
@@ -1977,30 +2229,29 @@ export class Office {
     pillow.rotation.set(-0.2, 0.3, 0.15);
     sofa.add(pillow);
     sofa.traverse((o) => ((o as THREE.Mesh).castShadow = true));
-    this.add(sofa, 15.5, 0, 23.1);
-    this.col(14.0, 22.55, 17.0, 23.75);
-    this.couch = { seat: W(15.9, 22.85), yaw: Math.PI, stand: W(15.9, 21.6) };
-    // TV de parede e aparador (em frente ao sofá)
-    this.add(box(2.0, 0.5, 0.45, M.woodDark, 0.04), 15.5, 0.25, 20.55);
-    this.col(14.5, 20.3, 16.5, 20.8, true);
+    // encostado na parede sul, de frente para a TV da meia-parede
+    this.add(sofa, 25.25, 0, 14.1);
+    this.col(23.75, 13.55, 26.75, 14.75);
+    this.couch = { seat: W(25.65, 13.85), yaw: Math.PI, stand: W(25.65, 12.6) };
+    // TV e aparador na meia-parede (lado da descompressão)
+    this.add(box(2.0, 0.5, 0.45, M.woodDark, 0.04), 25.25, 0.25, LZ + 0.35);
+    this.col(24.25, LZ + 0.1, 26.25, LZ + 0.6, true);
     const tvc = document.createElement('canvas');
     tvc.width = 512;
     tvc.height = 288;
     const tvt = liveTexture(tvc);
     this.tv = { canvas: tvc, ctx: tvc.getContext('2d')!, tex: tvt };
-    this.add(box(1.7, 0.98, 0.08, M.dark, 0.03), 15.5, 1.05, 20.6);
-    this.add(new THREE.Mesh(new THREE.PlaneGeometry(1.6, 0.9), decodeLive(new THREE.MeshBasicMaterial({ map: tvt, toneMapped: false, color: new THREE.Color(0.8, 0.8, 0.8) }))), 15.5, 1.05, 20.65);
-    // bolas da descompressão
-    for (const [x, z, c] of [[11.4, 23.15, PAL.mint], [18.3, 22.7, PAL.yellow]] as const) {
-      const bb = new THREE.Mesh(new THREE.SphereGeometry(0.45, 20, 14), mat(c, 0.9));
-      bb.scale.set(1, 0.62, 1);
-      bb.castShadow = true;
-      bb.receiveShadow = true;
-      this.add(bb, x, 0.28, z);
-      this.col(x - 0.35, z - 0.35, x + 0.35, z + 0.35);
-    }
-    // máquina de lanches: de costas para a parede leste, no canto com a meia-parede, frente para o oeste
-    this.add(box(0.8, 1.95, 1.1, mat('#e5484d', 0.5), 0.06), 19.5, 0.975, 20.7);
+    this.add(box(1.7, 0.98, 0.08, M.dark, 0.03), 25.25, 1.05, LZ + 0.4);
+    this.add(new THREE.Mesh(new THREE.PlaneGeometry(1.6, 0.9), decodeLive(new THREE.MeshBasicMaterial({ map: tvt, toneMapped: false, color: new THREE.Color(0.8, 0.8, 0.8) }))), 25.25, 1.05, LZ + 0.45);
+    // pufe
+    const bb = new THREE.Mesh(new THREE.SphereGeometry(0.45, 20, 14), mat(PAL.mint, 0.9));
+    bb.scale.set(1, 0.62, 1);
+    bb.castShadow = true;
+    bb.receiveShadow = true;
+    this.add(bb, 23.15, 0.28, 13.6);
+    this.col(22.8, 13.25, 23.5, 13.95);
+    // máquina de lanches: de costas para a parede leste, frente para o oeste
+    this.add(box(0.8, 1.95, 1.1, mat('#e5484d', 0.5), 0.06), 27.5, 0.975, 12.3);
     const vcan = document.createElement('canvas');
     vcan.width = 256;
     vcan.height = 360;
@@ -2023,36 +2274,34 @@ export class Office {
     vtex.colorSpace = THREE.SRGBColorSpace;
     const vfront = new THREE.Mesh(new THREE.PlaneGeometry(0.72, 1.3), new THREE.MeshBasicMaterial({ map: vtex, toneMapped: false, color: new THREE.Color(0.9, 0.9, 0.9) }));
     vfront.rotation.y = -Math.PI / 2;
-    this.add(vfront, 19.09, 1.2, 20.7);
-    this.col(19.1, 20.15, 19.9, 21.25, true);
-    // cadeiras de corrida ficam no salão
-    for (const [x, z, yaw] of [[17.6, 14.4, 0.4], [18.6, 15.6, -0.3]] as const) {
-      const ch = this.makeChair(x < 18 ? '#ff4d6d' : '#3ddc97');
+    this.add(vfront, 27.09, 1.2, 12.3);
+    this.col(27.1, 11.75, 27.9, 12.85, true);
+    // luz neon "chill zone" na parede leste
+    const neon = new THREE.Mesh(new THREE.PlaneGeometry(2.0, 0.5), new THREE.MeshBasicMaterial({ map: neonTex('chill zone', '#ff6bd5'), transparent: true, toneMapped: false, color: new THREE.Color(1.6, 1.6, 1.6) }));
+    neon.rotation.y = -Math.PI / 2;
+    this.add(neon, 27.88, 2.45, 13.8);
+    this.add(new THREE.PointLight('#ff6bd5', 1.5, 4, 2), 27.2, 2.3, 13.8);
+    this.add(this.makePlant(1.5, 1), 27.55, 0, 14.6);
+    this.col(27.3, 14.35, 27.8, 14.85);
+    // cadeiras de corrida ficam no depósito (espaço livre para correr)
+    for (const [x, z, yaw] of [[18.6, -2.2, 0.4], [19.8, -1.4, -0.3]] as const) {
+      const ch = this.makeChair(x < 19 ? '#ff4d6d' : '#3ddc97');
       this.add(ch, x, 0, z);
       ch.rotation.y = yaw;
       this.raceChairs.push({ group: ch, home: W(x, z), homeYaw: yaw });
     }
-    // luz neon "chill zone" na parede leste
-    const neon = new THREE.Mesh(new THREE.PlaneGeometry(2.4, 0.6), new THREE.MeshBasicMaterial({ map: neonTex('chill zone', '#ff6bd5'), transparent: true, toneMapped: false, color: new THREE.Color(1.6, 1.6, 1.6) }));
-    neon.rotation.y = -Math.PI / 2;
-    this.add(neon, 19.88, 2.45, 22.6);
-    this.add(new THREE.PointLight('#ff6bd5', 1.5, 4, 2), 19.2, 2.3, 22.6);
-    // plantas e barreiras
-    this.add(this.makePlant(1.6, 1), 1.4, 0, 23.7);
-    this.add(this.makePlant(1.5, 1), 19.4, 0, 23.6);
-    this.col(1.2, 23.5, 1.6, 23.9);
-    this.col(19.1, 23.3, 19.7, 23.9);
   }
 
   private buildDecor() {
-    for (const [x, z, k] of [[3.6, 5.4, 0], [17.45, 5.5, 1]] as const) {
+    // plantas nos cantos da sala dos jogadores, junto da porta de vidro
+    for (const [x, z, k] of [[10.45, 9.05, 0]] as const) {
       this.add(this.makePlant(1, k), x, 0, z);
       this.col(x - 0.2, z - 0.2, x + 0.2, z + 0.2);
     }
     const posters: [string, string, string, (g: CanvasRenderingContext2D) => void, number, number, number, number][] = [
-      ['SINERGIA', 'juntos enrolamos mais', '#4da3ff', (g) => { ballDoodle(g, 70, 110, 45, '#ff8a3d'); ballDoodle(g, 158, 110, 45, '#A8D5A2'); }, 6.3, 1.7, 4.12, 0],
-      ['AGUENTA FIRME', 'só faltam 4 dias', '#ffd23f', (g) => { g.strokeStyle = '#5a3a1a'; g.lineWidth = 6; g.beginPath(); g.moveTo(20, 40); g.lineTo(208, 40); g.stroke(); ballDoodle(g, 114, 120, 55, '#ff6b9a'); }, 0.12, 1.75, 23.6, Math.PI / 2],
-      ['FOCO', 'na planilha (rs)', '#ff8a3d', (g) => { g.fillStyle = '#E8F2E8'; g.fillRect(30, 40, 168, 120); g.strokeStyle = '#3E9B5B'; for (let i = 0; i < 6; i++) { g.beginPath(); g.moveTo(30, 60 + i * 20); g.lineTo(198, 60 + i * 20); g.stroke(); } }, 18.9, 1.7, 23.88, Math.PI],
+      ['SINERGIA', 'juntos enrolamos mais', '#4da3ff', (g) => { ballDoodle(g, 70, 110, 45, '#ff8a3d'); ballDoodle(g, 158, 110, 45, '#A8D5A2'); }, 26.6, 1.7, 3.12, 0],
+      ['AGUENTA FIRME', 'só faltam 4 dias', '#ffd23f', (g) => { g.strokeStyle = '#5a3a1a'; g.lineWidth = 6; g.beginPath(); g.moveTo(20, 40); g.lineTo(208, 40); g.stroke(); ballDoodle(g, 114, 120, 55, '#ff6b9a'); }, 22.38, 1.75, -3.6, -Math.PI / 2],
+      ['FOCO', 'na planilha (rs)', '#ff8a3d', (g) => { g.fillStyle = '#E8F2E8'; g.fillRect(30, 40, 168, 120); g.strokeStyle = '#3E9B5B'; for (let i = 0; i < 6; i++) { g.beginPath(); g.moveTo(30, 60 + i * 20); g.lineTo(198, 60 + i * 20); g.stroke(); } }, 19.88, 1.7, 9.35, -Math.PI / 2],
     ];
     for (const [t, s, bg, d, x, y, z, rot] of posters) {
       const p = new THREE.Mesh(new THREE.PlaneGeometry(0.85, 1.13), new THREE.MeshStandardMaterial({ map: posterTex(t, s, bg, d), roughness: 0.6 }));
@@ -2061,11 +2310,11 @@ export class Office {
     }
   }
 
-  /** Bagunça de escritório: caixas, cabideiro, pôsteres-piada nos pilares e mural de recados. */
+  /** Bagunça de escritório: caixas no depósito, pôsteres-piada nas passagens e o mural de recados da copa. */
   private buildClutter() {
     const card = mat('#c9a06a', 0.95);
     const tape = mat('#e8d6a8', 0.8);
-    for (const [x, z] of [[0.6, 18.6], [19.4, 18.6]]) {
+    for (const [x, z] of [[21.9, -1.0], [21.9, -6.2]]) {
       const stack: [number, number, number, number][] = [[0.62, 0.42, 0.5, 0], [0.5, 0.36, 0.44, 0.42], [0.36, 0.28, 0.32, 0.78]];
       for (const [w, h, d, y] of stack) {
         const b = box(w, h, d, card, 0.01);
@@ -2075,34 +2324,18 @@ export class Office {
       }
       this.col(x - 0.34, z - 0.3, x + 0.34, z + 0.3);
     }
-    // cabideiro entre a sala do chefe e o elevador
-    const wood = M.woodDark;
-    const cx = 12.4;
-    this.add(new THREE.Mesh(new THREE.CylinderGeometry(0.03, 0.035, 1.8, 10), wood), cx, 0.9, 4.6);
-    for (let i = 0; i < 3; i++) {
-      const foot = box(0.4, 0.04, 0.05, wood, 0.01);
-      foot.rotation.y = (i / 3) * Math.PI;
-      this.add(foot, cx, 0.03, 4.6);
-    }
-    for (let i = 0; i < 4; i++) this.add(new THREE.Mesh(new THREE.SphereGeometry(0.03, 8, 6), wood), cx + Math.cos(i * 1.57) * 0.12, 1.72, 4.6 + Math.sin(i * 1.57) * 0.12);
-    const coat = box(0.32, 0.75, 0.14, mat('#c7a27a', 0.9), 0.06);
-    coat.rotation.y = 0.4;
-    this.add(coat, cx + 0.08, 1.3, 4.66);
-    this.add(new THREE.Mesh(new THREE.CylinderGeometry(0.012, 0.012, 0.9, 6), M.dark), cx - 0.12, 0.48, 4.55);
-    this.add(new THREE.Mesh(new THREE.ConeGeometry(0.07, 0.6, 8), mat('#e5484d', 0.6)), cx - 0.12, 0.62, 4.55);
-    this.col(cx - 0.2, 4.4, cx + 0.2, 4.8);
-    // pôsteres-piada nos pilares
+    // pôsteres-piada nas paredes das passagens e na copa
     const jokes: [string, string, string, number, number, number][] = [
-      ['SEXTA EXISTE?', 'estudos dizem que sim', '#ff8a3d', 5, 6.41, 0],
-      ['PROATIVIDADE', 'fazer antes do chefe pedir', '#9b7bff', 17.11, 5.0, Math.PI / 2],
-      ['FOCO NO CAFÉ', 'o resto a gente vê', '#3ddc97', 15, 16.59, Math.PI],
+      ['SEXTA EXISTE?', 'estudos dizem que sim', '#ff8a3d', 11.01, 2.8, Math.PI / 2],
+      ['PROATIVIDADE', 'fazer antes do chefe pedir', '#9b7bff', 18.99, 2.8, -Math.PI / 2],
+      ['FOCO NO CAFÉ', 'o resto a gente vê', '#3ddc97', 23.7, 3.12, 0],
     ];
     for (const [t, s, bg, x, z, rot] of jokes) {
       const p = new THREE.Mesh(new THREE.PlaneGeometry(0.62, 0.82), new THREE.MeshStandardMaterial({ map: posterTex(t, s, bg, (g) => ballDoodle(g, 114, 118, 52, '#ffffff')), roughness: 0.6 }));
       p.rotation.y = rot;
       this.add(p, x, 1.68, z);
     }
-    // mural de recados (cortiça) no pilar sudoeste
+    // mural de recados (cortiça) na parede oeste da copa
     const c = document.createElement('canvas');
     c.width = 384;
     c.height = 288;
@@ -2135,11 +2368,39 @@ export class Office {
     const ct = new THREE.CanvasTexture(c);
     ct.colorSpace = THREE.SRGBColorSpace;
     const board = new THREE.Mesh(new THREE.PlaneGeometry(0.78, 0.585), new THREE.MeshStandardMaterial({ map: ct, roughness: 0.9 }));
-    board.rotation.y = Math.PI;
-    this.add(board, 5, 1.7, 16.585);
-    this.add(box(0.82, 0.625, 0.02, M.woodDark, 0.01), 5, 1.7, 16.595);
+    board.rotation.y = Math.PI / 2;
+    this.add(board, 22.625, 1.7, 9.4);
+    const frame = box(0.02, 0.625, 0.82, M.woodDark, 0.01);
+    this.add(frame, 22.61, 1.7, 9.4);
   }
 
+  // ------------------------------------------------------------------ depósito (atrás do elevador)
+  /** Estantes na fachada norte, bancada de quests no meio e o espaço livre das cadeiras de corrida. */
+  private buildDepot() {
+    const steel = mat('#8b95a8', 0.45, 0.4);
+    const cardCols = ['#c9a06a', '#b98a55', '#d7b98a'];
+    for (const x of [10.5, 15, 19.5]) {
+      for (const dx of [-1.48, 1.48]) this.add(box(0.05, 2.2, 0.6, steel, 0.01), x + dx, 1.1, -6.6);
+      for (let r = 0; r < 4; r++) {
+        this.add(box(3.0, 0.04, 0.6, steel, 0.005), x, 0.15 + r * 0.62, -6.6);
+        for (let i = 0; i < 4; i++) {
+          if ((i + r + Math.round(x)) % 3 === 0) continue;
+          const h = 0.26 + ((i * 7 + r * 3) % 4) * 0.05;
+          this.add(box(0.55, h, 0.45, mat(cardCols[(i + r) % 3], 0.95), 0.01), x - 1.05 + i * 0.7, 0.17 + r * 0.62 + h / 2, -6.6);
+        }
+      }
+      this.col(x - 1.5, -6.9, x + 1.5, -6.3, true);
+    }
+    // bancada de quests: mesa comprida com caixa de ferramentas, pastas e uma luminária
+    const B = { x: 15, z: -3.2 };
+    this.add(box(3.0, 0.07, 1.0, M.wood, 0.03), B.x, 0.76, B.z);
+    for (const [dx, dz] of [[-1.4, -0.42], [1.4, -0.42], [-1.4, 0.42], [1.4, 0.42]]) this.add(box(0.07, 0.73, 0.07, M.dark, 0.02), B.x + dx, 0.365, B.z + dz);
+    this.col(B.x - 1.5, B.z - 0.5, B.x + 1.5, B.z + 0.5, false, 0.8);
+    this.add(box(0.5, 0.22, 0.26, M.red, 0.04), B.x - 0.8, 0.91, B.z - 0.1);
+    this.add(box(0.3, 0.04, 0.12, M.dark, 0.01), B.x - 0.8, 1.05, B.z - 0.1);
+    for (let i = 0; i < 3; i++) this.add(box(0.24, 0.03, 0.32, mat(['#e5484d', '#3e8cff', '#ffd23f'][i], 0.6), 0.005), B.x + 0.2 + i * 0.05, 0.81 + i * 0.03, B.z + 0.1);
+    this.add(makeSign({ text: 'DEPÓSITO', sub: 'achados, perdidos e escondidos', accent: '#c98f55', theme: 'dark', w: 1.2, h: 0.3 }), 15, 2.68, -6.88);
+  }
   private buildProtos() {
     const cup = new THREE.Group();
     const c = new THREE.Mesh(new THREE.CylinderGeometry(0.06, 0.045, 0.14, 16), M.white);
@@ -2220,7 +2481,7 @@ export class Office {
     d.frame.add(plant, mirror, postit);
     // a planta vai para o lado oposto ao da porta do chefe (não tapa a vista dela)
     d.frame.updateMatrixWorld(true);
-    const far = -Math.sign(d.frame.worldToLocal(this.P.bossDoor.clone()).z) || 1;
+    const far = -Math.sign(d.frame.worldToLocal(this.P.teamDoor.clone()).z) || 1;
     plant.position.set(0.2, plant.position.y, far * 0.85);
     glass.rotation.y = Math.PI / 2;
     glass.position.x = 0.028;
@@ -2275,12 +2536,12 @@ export class Office {
     const dir = new THREE.Vector3().subVectors(this.sun.target.position, this.sun.position).normalize();
     const fromSouth = THREE.MathUtils.smoothstep(look.sunPos.z + MAP.oz, 24, 30);
     const shaftUp = new THREE.Vector3(0, 1, 0);
-    const mids = [4.5, 11, 16.5];
+    const mids = [12, 15, 18];
     this.shafts.forEach((m, i) => {
       const sm = m.material as THREE.ShaderMaterial;
       sm.uniforms.uStrength.value = (0.05 + 0.11 * on) * look.shaftK * fromSouth;
       sm.uniforms.uColor.value.copy(look.shaftColor);
-      const start = W(mids[i], MAP.d, 1.65);
+      const start = W(mids[i], ROOMS.team.z1, 1.65);
       m.position.copy(start).addScaledVector(dir, 2.2);
       m.quaternion.setFromUnitVectors(shaftUp, dir.clone().negate());
     });
@@ -2327,7 +2588,7 @@ export class Office {
     sr.light.intensity = sr.on * 60;
     (sr.dome.material as THREE.MeshStandardMaterial).emissiveIntensity = 0.2 + sr.on * (2.5 + Math.sin(time * 18) * 1.2);
     sr.light.target.position.set(Math.cos(time * 7) * 4, -2, Math.sin(time * 7) * 4);
-    this.door.rotation.y += (this.doorOpen * 1.75 - this.door.rotation.y) * Math.min(1, dt * 7);
+    this.door.rotation.y += (this.doorBase + this.doorOpen * 1.75 - this.door.rotation.y) * Math.min(1, dt * 7);
     // portas do elevador: correm para os lados (com uma folguinha no fim)
     this.elevDoorK += (this.elevatorOpen - this.elevDoorK) * Math.min(1, dt * 3.2);
     const off = this.elevDoorK * 0.78;
@@ -2425,12 +2686,21 @@ export class Office {
     }
   }
 
-  /** O ponto (mundo) está dentro da sala do chefe (planta x 3–13, z -2,6–3,5)? */
+  /** O ponto (mundo) está na cozinha (copa ou descompressão)? */
+  inKitchen(p: THREE.Vector3) {
+    const K = ROOMS.kitchen;
+    const a = W(K.x0, K.z0);
+    const b = W(K.x1, K.z1);
+    return p.x > a.x && p.x < b.x && p.z > a.z && p.z < b.z;
+  }
+
+  /** O ponto (mundo) está dentro da sala do chefe (planta x 0,9–7, z 4,6–14,6)? */
   inBossRoom(p: THREE.Vector3) {
-    const a = W(3, -MAP.north);
-    // a soleira (último meio metro antes da parede z = 4) não conta: quem passa rente à porta, ou é empurrado
+    const B = ROOMS.boss;
+    const a = W(B.x0, B.z0);
+    // a soleira (último meio metro antes da parede da porta) não conta: quem passa rente à porta, ou é empurrado
     // pelo chefe saindo, não está "dentro da sala" (os robôs eram demitidos ali)
-    const b = W(13, 3.5);
+    const b = W(B.x1 - 0.5, B.z1);
     return p.x > a.x && p.x < b.x && p.z > a.z && p.z < b.z;
   }
 
@@ -2458,7 +2728,7 @@ export class Office {
       const t = i / steps;
       const x = a.x + (b.x - a.x) * t;
       const z = a.z + (b.z - a.z) * t;
-      for (const c of this.tallColliders) if (x > c.minX && x < c.maxX && z > c.minZ && z < c.maxZ) return false;
+      for (const c of this.tallColliders) if (!c.see && x > c.minX && x < c.maxX && z > c.minZ && z < c.maxZ) return false;
       if (door && x > door.minX && x < door.maxX && z > door.minZ && z < door.maxZ) return false;
     }
     return true;

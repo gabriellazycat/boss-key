@@ -1,6 +1,6 @@
 import * as THREE from 'three';
 import { B, FIXED, PAUTA, TASK_POOL, TASKS, WORK, workGoal, type FixedKind, type PautaKind, type TaskKind } from '../balance';
-import { W } from '../world/Office';
+import { W, bossW } from '../world/Office';
 import type { Game } from './Game';
 import type { Interactable } from './Player';
 import type { Worker } from './Worker';
@@ -337,7 +337,7 @@ export class TaskDirector {
     const g = this.g;
     if (on && !this.galaoMesh) {
       this.galaoMesh = g.makeGalao();
-      this.galaoMesh.position.copy(W(5.5, 19.45));
+      this.galaoMesh.position.copy(W(12.6, -1.0));
       g.r.scene.add(this.galaoMesh);
     }
     if (!on && this.galaoMesh) {
@@ -385,7 +385,7 @@ export class TaskDirector {
       if (p.prog >= p.goal) continue;
       if (p.kind === 'arquivar') {
         if (free)
-          list.push({ id: 'w-lote', pos: W(1.5, 18.6), r: 1.5, hold: 0, prio: 2, label: '<kbd>E</kbd>🗂 Pegar um lote de pastas nas caixas', hint: 'leve até o arquivo · com o lote na mão você está trabalhando', ok: () => true, act: () => { pc.carry('doc'); this.carryFor = 'arquivar'; g.audio.play('crumple', 0.4); } });
+          list.push({ id: 'w-lote', pos: W(21.15, -6.2), r: 1.5, hold: 0, prio: 2, label: '<kbd>E</kbd>🗂 Pegar um lote de pastas nas caixas', hint: 'leve até o arquivo · com o lote na mão você está trabalhando', ok: () => true, act: () => { pc.carry('doc'); this.carryFor = 'arquivar'; g.audio.play('crumple', 0.4); } });
         if (pc.carrying === 'doc' && this.carryFor === 'arquivar')
           list.push({
             id: 'w-arquivo', pos: g.office.filePos, r: 1.6, hold: 0, prio: 3,
@@ -401,7 +401,7 @@ export class TaskDirector {
       }
       if (p.kind === 'xerox' && free && !g.printerBusy)
         list.push({
-          id: 'w-xerox', pos: P.printer.clone().setZ(P.printer.z - 0.8), r: 1.5, hold: 0, prio: 2,
+          id: 'w-xerox', pos: P.printerUse.clone(), r: 1.5, hold: 0, prio: 2,
           mg: { kind: 'ritmo', title: '🖨 Xerox em lote', hint: 'longe da sua mesa — ouça a porta', opts: { n: 6 } },
           label: '<kbd>E</kbd>🖨 Tirar o xerox do lote', ok: () => true,
           act: (misses) => {
@@ -412,7 +412,7 @@ export class TaskDirector {
         });
       if (p.kind === 'entregar' && this.deliveringToBoss())
         list.push({
-          id: 'w-entrega', pos: W(10, 0.45), r: 1.6, hold: 0, prio: 3, label: '<kbd>E</kbd>📨 Deixar o documento na mesa do chefe',
+          id: 'w-entrega', pos: bossW(10, 0.45), r: 1.6, hold: 0, prio: 3, label: '<kbd>E</kbd>📨 Deixar o documento na mesa do chefe',
           hint: 'de passagem dá para espiar a agenda dele', ok: () => true,
           act: () => {
             pc.dropCarry();
@@ -425,7 +425,7 @@ export class TaskDirector {
     for (const t of this.active) {
       if (t.kind === 'relatorio' && t.step === 0 && !pc.carrying && !g.printerBusy)
         list.push({
-          id: 'print', pos: P.printer.clone().setZ(P.printer.z - 0.8), r: 1.5, hold: 0, mg: { kind: 'ritmo', title: '🖨 Imprimir o relatório', opts: { n: 3 } }, label: '<kbd>E</kbd>Imprimir relatório', ok: () => true,
+          id: 'print', pos: P.printerUse.clone(), r: 1.5, hold: 0, mg: { kind: 'ritmo', title: '🖨 Imprimir o relatório', opts: { n: 3 } }, label: '<kbd>E</kbd>Imprimir relatório', ok: () => true,
           act: () => {
             pc.carry('report');
             t.step = 1;
@@ -434,7 +434,7 @@ export class TaskDirector {
           },
         });
       if (t.kind === 'impressora')
-        list.push({ id: 'taskJam', pos: P.printer.clone().setZ(P.printer.z - 0.8), r: 1.5, hold: 0, mg: { kind: 'fios', title: '🖨 Destravar a impressora' }, label: '<kbd>E</kbd>Destravar a impressora (segure)', ok: () => true, act: () => { g.audio.play3D('printer', P.printer, 1); this.complete(t); } });
+        list.push({ id: 'taskJam', pos: P.printerUse.clone(), r: 1.5, hold: 0, mg: { kind: 'fios', title: '🖨 Destravar a impressora' }, label: '<kbd>E</kbd>Destravar a impressora (segure)', ok: () => true, act: () => { g.audio.play3D('printer', P.printer, 1); this.complete(t); } });
       if (t.kind === 'assinatura' && t.step === 1 && pc.carrying === 'doc' && t.who && !t.who.fired) {
         const who = t.who;
         list.push({
@@ -452,10 +452,10 @@ export class TaskDirector {
           list.push({ id: 'galaoPick', pos: this.galaoMesh.position, r: 1.3, hold: 0.6, label: '<kbd>E</kbd>Pegar o galão (pesado!)', ok: () => true, act: () => { this.showGalao(false); pc.carry('galao'); t.step = 1; } });
         if (t.step === 1 && pc.carrying === 'galao')
           list.push({
-            id: 'galaoSwap', pos: P.coffee.clone().set(P.coffee.x - 3.4, 0, P.coffee.z - 0.75), r: 1.4, hold: 0, mg: { kind: 'alavanca', title: '💧 Encaixar o galão', hint: 'puxe para baixo até travar' }, label: '<kbd>E</kbd>Trocar o galão do bebedouro (segure)', ok: () => true,
+            id: 'galaoSwap', pos: P.water.clone(), r: 1.4, hold: 0, mg: { kind: 'alavanca', title: '💧 Encaixar o galão', hint: 'puxe para baixo até travar' }, label: '<kbd>E</kbd>Trocar o galão do bebedouro (segure)', ok: () => true,
             act: () => {
               pc.dropCarry();
-              g.audio.play3D('pour', P.coffee.clone().setX(P.coffee.x - 3.6), 1);
+              g.audio.play3D('pour', P.water, 1);
               this.complete(t);
             },
           });
@@ -600,7 +600,7 @@ export class TaskDirector {
       case 'assinatura':
         return t.step === 1 && t.who ? t.who.ball.headWorld().add(new THREE.Vector3(0, 0.9, 0)) : tray;
       case 'galao':
-        return t.step === 0 ? W(5.5, 19.45, 1.3) : P.coffee.clone().set(P.coffee.x - 3.6, 1.9, P.coffee.z - 0.9);
+        return t.step === 0 ? W(12.6, -1.0, 1.3) : W(27.55, 3.55, 1.9);
       case 'impressora':
         return P.printer.clone().setY(1.8);
       case 'cafe':

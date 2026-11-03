@@ -403,18 +403,20 @@
               hm.hostAct(hg.player, `m:found${i}`);
             }
             const drw = hm['drawer'];
-            hg.player.ball.setPos(drw.x, drw.z);
+            const st = hg.office.P.bossDrawerStand; // de pé na frente da gaveta (a gaveta em si fica dentro da mesa do chefe)
+            hg.player.ball.setPos(st.x, st.z);
             hm.hostAct(hg.player, 'm:lock0');
             hm.hostAct(hg.player, 'm:lock1');
             check('grampeador: uma pessoa sozinha não gira duas chaves', hm.step === 1 && !(hm.flags & 16), `giradas ${hm.lockUntil.filter((u) => u > hg.time).length}`);
-            gg.player.ball.setPos(drw.x, drw.z);
+            gg['wasInBossRoom'] = true; // entrou com o chefe fora (com ele na sala, quem entra volta para o corredor)
+            gg.player.ball.setPos(st.x, st.z);
             await tick(0.3);
             await wait(500);
             const rg = hg.net.workerOf(gg.net.self);
             const dGuest = rg ? rg.ball.pos.distanceTo(drw) : -1;            hm.hostAct(hg.player, 'm:lock0');
             gg.missions['request']('m:lock1');
             await until('gaveta abrir com as duas chaves', () => (hm.flags & 16) > 0, 4).catch(() => {});
-            check('grampeador: duas pessoas giram juntas e a gaveta abre', (hm.flags & 16) > 0, `quem girou: ${hm.lockBy.map((w) => w?.name ?? '-').join(', ')} · convidado a ${dGuest.toFixed(1)} m da gaveta no host · demitido=${rg?.fired}`);
+            check('grampeador: duas pessoas giram juntas e a gaveta abre', (hm.flags & 16) > 0, `quem girou: ${hm.lockBy.map((w) => w?.name ?? '-').join(', ')} (até ${hm.lockUntil.map((u) => (u - hg.time).toFixed(1)).join('/')} s, passo ${hm.step}, flags ${hm.flags}) · convidado a ${dGuest.toFixed(1)} m da gaveta no host (${gg.player.ball.pos.distanceTo(drw).toFixed(1)} m na tela dele, modo ${gg.pc.mode}) · demitido=${rg?.fired}`);
             // campeonato: abate só conta com o time inteiro na arena
             await syncMission('lan');
             const c0 = hm.count;

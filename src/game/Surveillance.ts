@@ -77,12 +77,13 @@ export class Surveillance {
   private lockLed: THREE.MeshBasicMaterial;
   /** Lugares onde o código da porta pode estar. */
   readonly codeSpots = [
-    { name: 'embaixo da mesa de reunião', pos: W(7.6, 11.5), mark: W(8.1, 11.5, 1.2) },
-    { name: 'bebedouro', pos: W(1.35, 20.4), mark: W(0.5, 20.9, 1.7) },
-    { name: 'extintor do corredor', pos: W(17.6, 5.1), mark: W(17.6, 4.2, 1.6) },
+    { name: 'embaixo da mesa de reunião', pos: W(13.45, 12.4), mark: W(13.95, 12.4, 1.2) },
+    { name: 'bebedouro', pos: W(27.0, 4.15), mark: W(27.55, 3.55, 1.7) },
+    { name: 'extintor do corredor', pos: W(11.6, 7.9), mark: W(11.6, 8.5, 1.6) },
   ];
-  private readonly doorKeypad = W(10, 4.85);
-  private readonly doorBox = { minX: W(9.1, 0).x, maxX: W(10.9, 0).x, minZ: W(0, 3.6).z, maxZ: W(0, 4.25).z };
+  /** Teclado da porta do chefe (no corredor, na frente dela) e o vão da porta (parede x = 7,5). */
+  private readonly doorKeypad = W(8.4, 8.05);
+  private readonly doorBox = { minX: W(7.1, 0).x, maxX: W(7.75, 0).x, minZ: W(0, 6.7).z, maxZ: W(0, 8.5).z };
 
   constructor(private g: Game) {
     const mk = (x: number, z: number, base: number, phase: number) => {
@@ -141,7 +142,7 @@ export class Surveillance {
       // grande o bastante para ler a cor de qualquer mesa do salão
       tl.scale.setScalar(1.6);
       tl.position.copy(W(x, z, 2.3));
-      tl.lookAt(W(10, 12, 2.38));
+      tl.lookAt(W(15, 13.1, 2.38));
       g.r.scene.add(tl);
       // cone no chão + contorno (arco e as duas bordas radiais)
       const mat = new THREE.MeshBasicMaterial({ color: '#3ddc97', transparent: true, opacity: 0.3, depthWrite: false, toneMapped: false });
@@ -171,16 +172,20 @@ export class Surveillance {
       this.cams.push({ group, cone, mat, lamp, pos: W(x, z), base, phase, yaw: base, tl, lenses, halo, haloMat, edge, edgeMat });
     };
     // cantos opostos do salão, varrendo para dentro
-    mk(1.0, 5.4, Math.PI * 0.25, 0);
-    mk(19.0, 18.6, Math.PI * 1.25, 0.5);
+    // cantos noroeste e sudeste da sala dos jogadores
+    mk(10.4, 9.0, Math.PI * 0.25, 0);
+    mk(19.6, 17.2, Math.PI * 1.25, 0.5);
     // sensor e fechadura: luzinhas ao lado da porta do chefe
     this.sensorLed = new THREE.MeshBasicMaterial({ color: '#333', toneMapped: false });
     const s = new THREE.Mesh(new THREE.BoxGeometry(0.16, 0.22, 0.04), this.sensorLed);
-    s.position.copy(W(11.2, 4.1, 1.45));
+    // em cima da porta do chefe, do lado do corredor
+    s.position.copy(W(7.62, 6.7, 2.45));
+    s.rotation.y = Math.PI / 2;
     g.r.scene.add(s);
     this.lockLed = new THREE.MeshBasicMaterial({ color: '#333', toneMapped: false });
     const k = new THREE.Mesh(new THREE.BoxGeometry(0.18, 0.26, 0.04), this.lockLed);
-    k.position.copy(W(9.0, 4.1, 1.35));
+    k.position.copy(W(7.62, 8.52, 1.35));
+    k.rotation.y = Math.PI / 2;
     g.r.scene.add(k);
     this.setVisible();
   }
@@ -340,8 +345,8 @@ export class Surveillance {
       this.beepT -= dt;
       if (intruder && main && main.out && !main.away && main.state !== 'chase' && this.beepT <= 0 && !g.tasks.deliveringToBoss()) {
         this.beepT = 6;
-        g.audio.play3D('warn', W(10, 4, 2), 1);
-        g.subtitle('[BIP BIP — sensor da porta do chefe]', W(10, 4));
+        g.audio.play3D('warn', W(7.5, 7.6, 2), 1);
+        g.subtitle('[BIP BIP — sensor da porta do chefe]', W(7.5, 7.6));
         main.callBack();
         if (intruder.isPlayer) g.hud.popup('caught', '📡 SENSOR!', 'o chefe está voltando para a sala — saia já');
         else g.net?.pop(intruder, 'caught', '📡 SENSOR!', 'o chefe está voltando para a sala');

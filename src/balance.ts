@@ -558,7 +558,7 @@ export const MISSIONS: Record<BigMissionId, { name: string; icon: string; family
   bigAquarium: number; clocks: (players: number) => number; lanDeath: number;
 } = {
   grampeador: { name: 'Roubar o grampeador', icon: '📎', family: 'roubo', brief: 'Meu <b>grampeador de ouro</b> está na minha escrivaninha. A chave extra… escondi muito bem.' },
-  relogio: { name: 'Adiantar o relógio', icon: '🕰', family: 'escritorio', brief: 'O <b>relógio do salão</b> é sagrado. Ninguém mexe no horário desta empresa.' },
+  relogio: { name: 'Adiantar o relógio', icon: '🕰', family: 'escritorio', brief: 'O <b>relógio do corredor</b> é sagrado. Ninguém mexe no horário desta empresa.' },
   lan: { name: 'Campeonato de Ball Ops', icon: '🎮', family: 'farra', brief: 'Ouvi falar de um tal <b>campeonato de joguinho</b>. Aqui NÃO.' },
   aquario: { name: 'Sequestrar o aquário', icon: '🐠', family: 'roubo', brief: 'O meu <b>aquário</b> fica na MINHA sala. Ninguém mexe no Nemo.' },
   posteres: { name: 'Colar pôsteres', icon: '🖼', family: 'escritorio', brief: 'Paredes <b>limpas</b>. Pôster aqui só o meu, "CHEFE DO MÊS".' },

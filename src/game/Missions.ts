@@ -1,6 +1,6 @@
 import * as THREE from 'three';
 import { BIG_MISSIONS, MISSIONS, type BigMissionId, type MissionFamily } from '../balance';
-import { W, LOBBY_DZ } from '../world/Office';
+import { W, bossW, LOBBY_DZ } from '../world/Office';
 import type { Interactable } from './Player';
 import type { Worker } from './Worker';
 import type { Game } from './Game';
@@ -142,27 +142,28 @@ export class Missions {
   readonly posterSpots: PosterSpot[];
   readonly clockSpots: ClockSpot[];
   /** Bancada da copa (destino do aquário). */
-  readonly copaTarget = W(6.0, 22.55, 0.93);
-  private readonly copaStand = W(6.0, 21.55);
+  readonly copaTarget = W(26.2, 10.55, 0.93);
+  private readonly copaStand = W(26.2, 9.55);
   /** Gaveta trancada do chefe (no chão, na frente dela: fica atrás da escrivaninha, do lado do trono). */
-  private readonly drawer = W(11.15, -1.55);
+  private readonly drawer = bossW(11.15, -1.55);
   /** Monitor do chefe: o PC se usa de trás da mesa, do lado do trono. */
-  private readonly bossPc = W(9.0, -1.95);
+  private readonly bossPc = bossW(9.0, -1.95);
   /** Balcão da lojinha do térreo (salgadinho). */
   private readonly counter = W(8.1, -27.3);
 
   constructor(private g: Game) {
     this.spots = [
-      { name: 'casaco do cabideiro', pos: W(12.4, 5.25), mark: W(12.4, 4.6, 2.1) },
-      { name: 'caixas do canto', pos: W(18.45, 18.6), mark: W(19.4, 18.6, 1.3) },
-      { name: 'geladeira da copa', pos: W(1.45, 23.1), mark: W(0.47, 23.48, 2.2) },
-      { name: 'lixeira da impressora', pos: W(8.5, 18.2), mark: W(8.3, 18.8, 1.2) },
+      { name: 'casaco do cabideiro', pos: W(19.1, 9.5), mark: W(19.55, 9.1, 2.1) },
+      { name: 'caixas do depósito', pos: W(21.1, -1.0), mark: W(21.9, -1.0, 1.3) },
+      { name: 'geladeira da copa', pos: W(26.6, 9.55), mark: W(27.48, 9.55, 2.2) },
+      { name: 'lixeira do corredor', pos: W(13.5, 6.6), mark: W(13.5, 5.95, 1.2) },
     ];
     const wall = (x: number, z: number, face: 1 | -1): PosterSpot => ({ at: W(x, z, 1.7), yaw: face > 0 ? Math.PI / 2 : -Math.PI / 2, stand: W(x + face * 0.9, z) });
-    this.posterSpots = [wall(0.07, 11.0, 1), wall(19.93, 11.5, -1), wall(0.07, 6.2, 1), wall(19.93, 16.2, -1), wall(0.07, 19.2, 1)];
+    // paredes oeste e leste da sala dos jogadores, nos vãos entre as mesas (chega-se pelo corredor de trás)
+    this.posterSpots = [wall(10.12, 12.05, 1), wall(19.88, 12.05, -1), wall(10.12, 16.9, 1), wall(19.88, 16.9, -1), wall(10.12, 9.4, 1)];
     this.clockSpots = [
-      { name: 'relógio do salão', at: W(12.5, 4.85), stoolHome: W(11.2, 21.0) },
-      { name: 'relógio do corredor', at: W(0.9, 14.0), stoolHome: W(10.2, 21.0) },
+      { name: 'relógio do corredor', at: W(21.95, 6.45), stoolHome: W(14.0, -1.0) },
+      { name: 'relógio da sala', at: W(10.93, 16.0), stoolHome: W(16.0, -1.0) },
     ];
   }
 
@@ -254,7 +255,7 @@ export class Missions {
     this.clock2 = null;
     const spawn: Parameters<Game['items']['reset']>[0] = [];
     if (this.big === 'grampeador') spawn.push({ id: 'gramp', kind: 'grampeador', at: g.office.P.bossDrawer.clone() });
-    if (this.big === 'aquario') spawn.push({ id: 'aqua', kind: 'aquario', at: g.office.aquariumStand.clone(), yaw: Math.PI / 2 });
+    if (this.big === 'aquario') spawn.push({ id: 'aqua', kind: 'aquario', at: g.office.aquariumStand.clone(), yaw: Math.PI });
     for (let c = 0; c < nClocks; c++) spawn.push({ id: `banco${c}`, kind: 'banquinho', at: this.clockSpots[c].stoolHome.clone() });
     g.items.reset(spawn);
     // o grampeador começa trancado na gaveta (aparece quando alguém abre)
@@ -337,7 +338,7 @@ export class Missions {
         break;
       case 'salgadinho': {
         if (this.step === 0) {
-          for (const w of this.alive()) if (!this.paidBy.has(w)) f(`pay-${w.name}`, '🪙', 'Pôr moedas na vaquinha (sua mesa)', w.desk.standPos, [], w, w);
+          for (const w of this.alive()) if (!this.paidBy.has(w)) f(`pay-${w.name}`, '💰', 'Pôr moedas na vaquinha (sua mesa)', w.desk.standPos, [], w, w);
         } else if (this.step === 1) f('down', '⬇', 'Descer ao térreo pelo elevador', g.office.P.elevatorOut.clone(), ['eye']);
         else if (this.step === 2) f('buy', '🥨', `Comprar ${this.paidBy.size} salgadinhos no balcão`, this.counter, []);
         else if (this.step === 3) f('up', '⬆', 'Subir de volta ao 12º', g.office.lobby.elevMark.clone(), [], this.buyer);
@@ -666,7 +667,7 @@ export class Missions {
         break;
       case 'salgadinho': {
         if (this.step === 0 && !this.paidBy.has(me))
-          list.push({ id: 'm-coins', pos: desk, r: 2.2, hold: 0, prio: 0, label: '<kbd>E</kbd>🪙 Pôr moedas na vaquinha', hint: 'olhe para a gaveta (para o monitor você senta)', ok: () => free, act: req('coins') });
+          list.push({ id: 'm-coins', pos: desk, r: 2.2, hold: 0, prio: 0, label: '<kbd>E</kbd>💰 Pôr moedas na vaquinha', hint: 'olhe para a gaveta (para o monitor você senta)', ok: () => free, act: req('coins') });
         const inCabin = g.office.inElevator(me.ball.pos);
         const inLobbyCabin = g.office.inLobbyCabin(me.ball.pos);
         if (this.step >= 1 && this.step <= 3 && inCabin) list.push({ id: 'm-down', pos: g.office.P.elevator, r: 2.6, hold: 0, prio: 3, claim: 'down', label: '<kbd>E</kbd>⬇ Descer ao térreo', hint: '👁 a sua cadeira fica vazia (casaco ajuda)', ok: () => true, act: () => g.rideMidday(true) });
@@ -715,14 +716,15 @@ export class Missions {
             const holder = this.ownerOf(`ph${k}`);
             if (this.n > 1 && !holder)
               list.push({
-                id: `m-phold${k}`, pos: at, r: 1.5, hold: 0, prio: 2, claim: `ph${k}`,
+                id: `m-phold${k}`, pos: at, r: 1.5, hold: 0, prio: 0.6, // prioridade baixa: o ponto fica na parede, perto da bolinha de papel, do café e do teclado da porta, e roubava o E deles
+                 claim: `ph${k}`,
                 mg: { kind: 'sintonizar', title: `🤲 Segurar o pôster ${k + 1}`, hint: 'mantenha a agulha no sinal enquanto o colega cola', opts: { endless: true, onSignal: (on: boolean) => this.request(`m:psig${k}:${on ? 1 : 0}`) } },
                 label: `<kbd>E</kbd>🤲 Segurar o pôster ${k + 1} reto`, hint: '👁 o colega cola enquanto você segura', ok: () => free, act: () => this.request(`m:prel${k}`), cancel: () => this.request(`m:prel${k}`),
               });
             if (holder === me) return;
             const need = this.n > 1 && !holder;
             list.push({
-              id: `m-poster${k}`, pos: at, r: 1.5, hold: 0, prio: 3, claim: need ? undefined : `pg${k}`,
+              id: `m-poster${k}`, pos: at, r: 1.5, hold: 0, prio: 1, claim: need ? undefined : `pg${k}`,
               mg: need ? undefined : { kind: 'poster', title: `🖼 Colar o pôster ${k + 1}`, hint: holder ? `${holder.name} segura` : 'alinhe na moldura e alise as bolhas', opts: { sway: () => this.posterSway(k) } },
               label: need ? `🖼 Pôster ${k + 1}: precisa de alguém segurando` : this.posterState[k] === 1 ? `<kbd>E</kbd>🖼 Arrumar o pôster ${k + 1} torto` : `<kbd>E</kbd>🖼 Colar o pôster ${k + 1}`,
               hint: '👁 largar no meio deixa torto (o chefe acha)', ok: () => free && !need,
@@ -862,8 +864,8 @@ export class Missions {
           this.owners.delete(`pay-${w.name}`);
           if (this.alive().every((x) => this.paidBy.has(x))) {
             this.step = 1;
-            for (const x of this.paidBy) this.pop(x, 'good', '🪙 VAQUINHA FECHADA', 'um de vocês desce pelo elevador para comprar');
-          } else this.pop(w, 'good', '🪙 MOEDAS NA VAQUINHA', 'esperando os colegas porem as deles');
+            for (const x of this.paidBy) this.pop(x, 'good', '💰 VAQUINHA FECHADA', 'um de vocês desce pelo elevador para comprar');
+          } else this.pop(w, 'good', '💰 MOEDAS NA VAQUINHA', 'esperando os colegas porem as deles');
         }
         if (a === 'm:buy' && this.step === 2 && near(this.counter, 3.2)) {
           g.items.spawn('salg', 'salgadinho', w);
@@ -1113,8 +1115,8 @@ export class Missions {
     if (g.auth) this.hostTick();
     if (this.big === 'papel' && this.done && !this.meme) {
       this.meme = new THREE.Mesh(new THREE.PlaneGeometry(0.84, 0.5), new THREE.MeshBasicMaterial({ map: posterTex(9), toneMapped: false }));
-      this.meme.position.copy(W(9.05, -0.585, 1.55));
-      this.meme.rotation.y = Math.PI;
+      this.meme.position.copy(bossW(9.05, -0.585, 1.55));
+      this.meme.rotation.y = Math.PI + Math.PI / 2;
       g.r.scene.add(this.meme);
       g.subtitle('[chefe: "QUEM MEXEU NO MEU COMPUTADOR?!"]', this.meme.position);
     }

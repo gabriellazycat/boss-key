@@ -40,7 +40,7 @@ export interface AppHost {
   workSpeed: number;
   /** v0.10: campeonato de Ball Ops do dia (missão "farra"); null fora dele. */
   arena: ArenaLink | null;
-  /** Objetivos de FUN do dia (aba Objetivos: o HUD não mostra). */
+  /** Objetivos de FUN do dia (aba Objetivos; depois de lida, o post-it do HUD resume). */
   objectives(): ObjView;
 }
 

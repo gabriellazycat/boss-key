@@ -133,8 +133,8 @@ export class HUD {
     this.root.append(tr, this.funHintEl, this.banner);
 
     const left = h('div', 'left');
-    // objetivos de FUN só no PC (aba ★ Objetivos); aqui embaixo do cartão, o trabalho do dia. A missão do time é o
-    // post-it no topo da coluna.
+    // detalhe dos objetivos de FUN no PC (aba ★ Objetivos); o post-it no topo da coluna mostra a próxima ação da missão
+    // e, depois de lida a aba, as diversões do dia. Embaixo do cartão, o trabalho do dia.
     left.append(this.noteEl, this.goalEl, this.tasks);
     this.root.append(left);
 
@@ -149,11 +149,12 @@ export class HUD {
     this.root.append(this.markersEl, this.crackEl, this.cross, this.toastEl, this.promptEl, this.meterEl, this.subs, this.sayEl, this.popupEl, this.controlsEl, this.ghostEl, this.pickerEl, this.emoteEl, this.callEl, this.splatEl, this.helpEl, this.dangerEl, this.arrowEl, this.punishEl);
   }
 
-  /** Post-it da missão: título, a SUA próxima ação, dependências e o papo em andamento (null esconde). */
-  note(head: string | null, action = '', deps: string[] = [], talk: string[] = []) {
+  /** Post-it da missão: título, a SUA próxima ação, dependências, o papo em andamento e as diversões do dia (null esconde). */
+  note(head: string | null, action = '', deps: string[] = [], talk: string[] = [], small: string[] = []) {
     this.noteEl.classList.toggle('on', !!head);
     if (!head) return;
-    const html = `<div class="mn-h">${head}</div><div class="mn-a">${action}</div>${deps.map((d) => `<div class="mn-dep">${d}</div>`).join('')}${talk.join('')}`;
+    const sm = small.length ? `<div class="mn-sm">${small.join('')}</div>` : '';
+    const html = `<div class="mn-t">OBJETIVOS DO DIA</div><div class="mn-h">${head}</div><div class="mn-a">${action}</div>${deps.map((d) => `<div class="mn-dep">${d}</div>`).join('')}${talk.join('')}${sm}`;
     if (this.noteEl.innerHTML === html) return;
     const bump = this.noteEl.dataset.a !== action;
     this.noteEl.innerHTML = html;
@@ -209,7 +210,7 @@ export class HUD {
     this.funWrap.classList.toggle('met', done);
     this.funMeta.style.display = 'none';
     const mine = team !== v ? ` <small>· você ${Math.floor(v)}</small>` : '';
-    const html = `${Math.floor(team)} / ${goal}${done ? ' ✓' : ''}${mine} <small>· run ${Math.floor(total + v)}</small>`;
+    const html = `${Math.floor(team)} / ${goal}${done ? ' ✓' : ''}${mine} <small>· total ${Math.floor(total + v)}</small>`;
     if (this.funVal.innerHTML !== html) this.funVal.innerHTML = html;
   }
 
