@@ -65,7 +65,9 @@ export class Agenda {
     order.splice(1 + Math.floor(Math.random() * Math.max(1, order.length - 1)), 0, longKind);
     // tempo que o compromisso ocupa de verdade: o quadro + ida e volta (telefone e cliente são na sala dele)
     const trip = (k: AgendaKind) => (k === 'telefone' || k === 'cliente' ? 0 : A.trip);
-    const len = (k: AgendaKind, i: number) => (i === order.indexOf(longKind) ? longDur + A.trip : k === 'ronda' ? A.rondaLen : Math.max(A.dur[k], A.walk) + trip(k));
+    // multi (v0.12): café, almoço e impressão (saídas da sala) ficam mais curtos — o papo abre as brechas que faltam
+    const durOf = (k: AgendaKind) => (g.net && (k === 'cafe' || k === 'almoco' || k === 'impressao') ? Math.round(A.dur[k] * A.multiAway) : A.dur[k]);
+    const len = (k: AgendaKind, i: number) => (i === order.indexOf(longKind) ? longDur + A.trip : k === 'ronda' ? A.rondaLen : Math.max(durOf(k), A.walk) + trip(k));
     const t0 = g.calm + A.firstAfter;
     const span = A.end * d - t0;
     // não coube: tira os compromissos opcionais do fim (nunca a ronda, a supervisão, o cliente nem a longa)
@@ -86,7 +88,7 @@ export class Agenda {
     const people = g.workers.filter((x) => !x.fired && (x.isPlayer || x.remote));
     this.items = order.map((kind, i) => {
       const at = Math.round(cur);
-      const dur = i === order.indexOf(longKind) ? longDur : A.dur[kind];
+      const dur = i === order.indexOf(longKind) ? longDur : durOf(kind);
       cur += len(kind, i) + A.gap + (i + 1 < order.length ? (free * w[i + 1]) / wsum : 0);
       const item: AgendaItem = { kind, at, dur, hidden: false, done: false };
       if (kind === 'supervisao') {
@@ -198,7 +200,7 @@ export class Agenda {
         main.startRonda(g.rondaTargets(4), 'agenda');
         break;
       case 'cafe':
-        main.startRonda([{ kind: 'point', p: W(4.3, 21.25), stay: x.dur, why: 'kitchen' }], 'café');
+        main.startRonda([{ kind: 'point', p: W(25.3, 9.3), stay: x.dur, why: 'kitchen' }], 'café');
         main.ball.setProp('mug');
         g.subtitle('[chefe: "hora do cafezinho"]', main.pos);
         break;
@@ -209,7 +211,7 @@ export class Agenda {
         break;
       }
       case 'impressao':
-        main.startRonda([{ kind: 'point', p: P.printer.clone().setZ(P.printer.z - 1.2), stay: x.dur, why: 'printer' }], 'impressão');
+        main.startRonda([{ kind: 'point', p: P.printerBoss.clone(), stay: x.dur, why: 'printer' }], 'impressão');
         g.subtitle('[chefe: "vou buscar minha impressão"]', main.pos);
         break;
       case 'almocoFora':

@@ -3,7 +3,7 @@ import { box, mat, type Office } from './Office';
 import { W, ELEV_F, LOBBY, LOBBY_DZ } from './plan';
 import { tileTex } from './textures';
 import {
-  asphaltTex, awningTex, directoryTex, facadeSet, facadeUV, floorIndicatorTex, goldTextTex, graniteTex, marbleTex, medallionTex,
+  asphaltTex, awningTex, directoryTex, facadeSet, facadeUV, goldTextTex, graniteTex, marbleTex, medallionTex,
   pavingTex, slatTex, stoneTex, storefrontTex, streetSkyTex,
 } from './lobbyTextures';
 import { makeSign } from './Signs';
@@ -20,13 +20,20 @@ const X1 = LOBBY.east;
 /** Lojinha: balcão e as 5 vitrines das ofertas (planta z). */
 const SHOP_X = 7.5;
 const SHOP_Z = [-30.9, -29.7, -28.5, -27.3, -26.1];
-/** Balcão de upgrades: ilha de frente para a lojinha (x e centro em z, planta). Quem atende fica em x − 1,15. */
-const UP_X = 11.3;
+/** Balcão de upgrades (v0.12): na parede leste, de frente para a lojinha (x e centro em z, planta). Quem atende fica em x − 1,15. */
+const UP_X = 22.5;
 const UP_ZC = -28.7;
-/** Rua lá fora (planta z): meio-fio, pista e a calçada da frente. */
-const CURB = -14;
-const ROAD_FAR = -7;
-const FACADE = -4.2;
+/** Recepção (v0.12): no meio do hall, meia-lua aberta para o elevador; a recepcionista olha para a porta da rua. */
+const REC = { x: 15, z: -27.0 };
+/** Catracas: entre a recepção e o elevador. */
+const GATE_Z = -31.0;
+/**
+ * Rua lá fora (planta z): meio-fio, pista e a calçada da frente. A planta v0.12 tem o depósito do 12º andar em
+ * z −7 a 0: os prédios do outro lado da rua (fundo em FACADE + 1,3) têm que acabar antes dele.
+ */
+const CURB = -17;
+const ROAD_FAR = -12;
+const FACADE = -10;
 
 interface Car {
   g: THREE.Group;
@@ -35,8 +42,8 @@ interface Car {
 }
 
 /**
- * O térreo: saguão de prédio comercial (mármore, pedra, pé-direito duplo, três elevadores, recepção, catracas,
- * lojinha e espera) e a rua de verdade do outro lado da fachada de vidro (calçada, pista, carros e prédios em 3D).
+ * O térreo: saguão de prédio comercial (mármore, pedra, pé-direito duplo, um elevador, recepção no meio, catracas,
+ * lojinha e balcão de upgrades nas paredes laterais, espera) e a rua de verdade do outro lado da fachada de vidro.
  */
 export class LobbyScene {
   /** Luzes do térreo: só ficam ligadas com a câmera lá (no escritório não pesam). */
@@ -66,7 +73,8 @@ export class LobbyScene {
     this.buildLights();
     const lb = o.lobby;
     lb.exit.copy(W(15, Z1 - 0.7));
-    lb.exitPath = [W(15, Z0 + 1.2), W(15, -28.4), W(15, -24.2), W(15, Z1 - 0.6), W(15, Z1 + 1.6), W(15, -17.2)];
+    // contorna a recepção pelo leste (pela pista larga do meio das catracas)
+    lb.exitPath = [W(15, Z0 + 1.2), W(15, GATE_Z - 0.9), W(15, GATE_Z + 0.9), W(17.6, REC.z - 2.4), W(17.6, REC.z + 2.9), W(15, Z1 - 0.6), W(15, Z1 + 1.6), W(15, Z1 + 2.0)];
     lb.shopMark.copy(W(SHOP_X + 0.6, -28.5, 2.45));
     lb.elevMark.copy(W(15, Z0 + 0.4, 3.6));
   }
@@ -125,11 +133,11 @@ export class LobbyScene {
     o.floor(X1 - 0.5, Z0 + 0.5, X1, Z1, gran, 0.002);
     this.add(box(3.4, 0.012, 1.7, mat('#26222a', 0.95), 0.005), 15, 0.006, Z1 - 1.0);
     this.add(box(3.1, 0.014, 1.4, mat('#5a2430', 0.95), 0.005), 15, 0.008, Z1 - 1.0);
-    // medalhão no centro (a rota da porta ao elevador passa por cima dele)
-    const med = new THREE.Mesh(new THREE.CircleGeometry(2.1, 64), new THREE.MeshStandardMaterial({ map: medallionTex(), roughness: 0.18, transparent: true }));
+    // medalhão no centro, debaixo da recepção
+    const med = new THREE.Mesh(new THREE.CircleGeometry(2.6, 64), new THREE.MeshStandardMaterial({ map: medallionTex(), roughness: 0.18, transparent: true }));
     med.rotation.x = -Math.PI / 2;
     med.receiveShadow = true;
-    this.add(med, 15, 0.004, -25.2);
+    this.add(med, REC.x, 0.004, REC.z);
     // paredes leste e oeste em travertino, com rodapé de granito
     const stone = new THREE.MeshStandardMaterial({ map: stoneTex([d / 4, H / 2]), roughness: 0.6 });
     const skirt = mat('#24262c', 0.3, 0.1);
@@ -163,11 +171,8 @@ export class LobbyScene {
     const o = this.o;
     const gran = new THREE.MeshStandardMaterial({ map: graniteTex('#30333b', [3, 2]), roughness: 0.25, metalness: 0.15 });
     const brass = mat('#c9a55a', 0.3, 0.75);
-    // aço igual ao da cabine (Office.buildCabin): as três portas têm que parecer a mesma
-    const steel = mat('#c9ced6', 0.32, 0.75);
-    const steelDark = mat('#8d95a3', 0.35, 0.7);
-    // parede com os três vãos (1,76 m); só o do meio (x 15) é de verdade
-    const bays = [10.5, 15, 19.5];
+    // parede com um vão só (1,76 m), o do elevador de verdade
+    const bays = [15];
     const edges = [X0, ...bays.flatMap((x) => [x - 0.88, x + 0.88]), X1];
     // 10 cm, como a parede do escritório no lado da cabine: mais grossa, engole os painéis de aço em volta da porta
     for (let i = 0; i < edges.length; i += 2) {
@@ -180,16 +185,7 @@ export class LobbyScene {
     // frisos de latão: rodapé, faixa a 3,4 m e montantes entre os elevadores
     this.add(box(X1 - X0, 0.05, 0.03, brass, 0), 15, 3.4, Z0 + 0.015);
     for (const x of [8.4, 12.6, 17.4, 21.6]) this.add(box(0.05, H, 0.03, brass, 0), x, H / 2, Z0 + 0.015);
-    // portas de enfeite (os outros dois elevadores: só os figurantes usam): batente, folhas e fundo como os da cabine
-    for (const x of [10.5, 19.5]) {
-      this.add(box(1.76, 2.3, 0.04, mat('#2a2d33', 0.7), 0), x, 1.15, Z0 - 0.28);
-      for (const dx of [-0.88, 0.88]) this.add(box(0.12, 2.24, 0.26, steelDark, 0.01), x + dx, 1.12, Z0);
-      this.add(box(1.88, 0.1, 0.26, steelDark, 0.01), x, 2.25, Z0);
-      for (const dx of [-0.4, 0.4]) {
-        this.add(box(0.8, 2.18, 0.05, steel, 0.01), x + dx, 1.09, Z0 - 0.14);
-        this.add(box(0.81, 0.012, 0.055, steelDark, 0), x + dx, 1.2, Z0 - 0.14);
-      }
-    }
+    // (v0.12: os dois elevadores de enfeite saíram)
     // batente de latão das três portas (na de verdade, a folha e o batente de aço vêm da cabine)
     for (const x of bays) {
       for (const dx of [-0.98, 0.98]) this.add(box(0.12, 2.3, 0.2, brass, 0.01), x + dx, 1.15, Z0 + 0.06);
@@ -201,11 +197,9 @@ export class LobbyScene {
       this.plane(0.5, 0.19, m, x, 2.68, Z0 + 0.04);
     };
     disp(o.floorDisplayMat, 15);
-    disp(new THREE.MeshBasicMaterial({ map: floorIndicatorTex('▼ 7'), toneMapped: false }), 10.5);
-    disp(new THREE.MeshBasicMaterial({ map: floorIndicatorTex('▲ 3'), toneMapped: false }), 19.5);
-    // botoeiras entre as portas
+    // botoeira à direita da porta
     const lit = new THREE.MeshBasicMaterial({ color: '#ffe3a0', toneMapped: false });
-    for (const x of [12.6, 17.4]) {
+    for (const x of [17.4]) {
       this.add(box(0.16, 0.34, 0.025, brass, 0.01), x + (x < 15 ? 0.45 : -0.45), 1.2, Z0 + 0.02);
       for (const dy of [0.07, -0.07]) {
         const b = new THREE.Mesh(new THREE.CylinderGeometry(0.035, 0.035, 0.02, 16), dy > 0 ? lit : mat('#f2efe8', 0.4, 0.3));
@@ -253,7 +247,7 @@ export class LobbyScene {
     const spot = new THREE.MeshBasicMaterial({ color: '#fff4dc', toneMapped: false });
     for (let x = X0 + 1.25; x < X1; x += 2.5)
       for (let z = Z0 + 1.2; z < Z1; z += 2.4) {
-        if (Math.hypot(x - 15, z + 25.2) < 2.6) continue;
+        if (Math.hypot(x - REC.x, z - REC.z) < 2.6) continue;
         const c = new THREE.Mesh(new THREE.CircleGeometry(0.09, 16), spot);
         c.rotation.x = Math.PI / 2;
         this.add(c, x, H - 0.005, z);
@@ -264,16 +258,16 @@ export class LobbyScene {
     for (const [r, y] of [[1.7, 3.55], [1.15, 3.8], [0.6, 4.05]] as const) {
       const t = new THREE.Mesh(new THREE.TorusGeometry(r, 0.045, 10, 72), ringM);
       t.rotation.x = Math.PI / 2;
-      this.add(t, 15, y, -25.2);
+      this.add(t, REC.x, y, REC.z);
       const tb = new THREE.Mesh(new THREE.TorusGeometry(r, 0.06, 8, 72, Math.PI * 2), brass);
       tb.rotation.x = Math.PI / 2;
-      this.add(tb, 15, y + 0.05, -25.2);
+      this.add(tb, REC.x, y + 0.05, REC.z);
     }
     for (let i = 0; i < 6; i++) {
       const a = (i / 6) * Math.PI * 2;
-      this.add(new THREE.Mesh(new THREE.CylinderGeometry(0.006, 0.006, H - 3.55, 4), brass), 15 + Math.cos(a) * 1.7, 3.55 + (H - 3.55) / 2, -25.2 + Math.sin(a) * 1.7);
+      this.add(new THREE.Mesh(new THREE.CylinderGeometry(0.006, 0.006, H - 3.55, 4), brass), REC.x + Math.cos(a) * 1.7, 3.55 + (H - 3.55) / 2, REC.z + Math.sin(a) * 1.7);
     }
-    this.add(new THREE.Mesh(new THREE.CylinderGeometry(0.35, 0.35, 0.06, 32), brass), 15, H - 0.03, -25.2);
+    this.add(new THREE.Mesh(new THREE.CylinderGeometry(0.35, 0.35, 0.06, 32), brass), REC.x, H - 0.03, REC.z);
   }
 
   // ------------------------------------------------------------------ fachada de vidro (sul) e porta automática
@@ -325,13 +319,17 @@ export class LobbyScene {
     }
   }
 
-  // ------------------------------------------------------------------ recepção (leste)
+  // ------------------------------------------------------------------ recepção (meio do hall)
+  /**
+   * Balcão em meia-lua no centro do hall, aberto para o elevador (norte): a recepcionista senta no meio e olha para a
+   * porta da rua. Os arcos vão de π a 2π (a metade sul; na planta, z = −sen).
+   */
   private buildReception() {
     const o = this.o;
-    const cx = 23.6;
-    const cz = -27.4;
-    const a0 = Math.PI - 0.95;
-    const a1 = Math.PI + 0.95;
+    const cx = REC.x;
+    const cz = REC.z;
+    const a0 = Math.PI + 0.12;
+    const a1 = 2 * Math.PI - 0.12;
     const front = new THREE.MeshStandardMaterial({ map: slatTex([3, 1]), roughness: 0.6 });
     const top = new THREE.MeshStandardMaterial({ map: graniteTex('#efe9df', [2, 1]), roughness: 0.2 });
     const led = new THREE.MeshStandardMaterial({ color: '#fff3dc', emissive: '#ffcf8f', emissiveIntensity: 2.4, roughness: 1 });
@@ -340,37 +338,36 @@ export class LobbyScene {
     this.arc(1.95, 1.99, a0, a1, 0.025, led, cx, 0.07, cz);
     this.arc(1.3, 2.08, a0 - 0.03, a1 + 0.03, 0.06, top, cx, 1.06, cz);
     this.arc(2.04, 2.09, a0 - 0.03, a1 + 0.03, 0.02, led, cx, 1.04, cz);
-    o.col(21.55, cz - 1.75, 22.95, cz + 1.75);
-    // em cima do balcão: monitor, telefone, campainha e um vaso
+    // colisão: três caixas cobrindo a meia-lua (lados e frente)
+    o.col(cx - 2.1, cz, cx - 1.35, cz + 1.45);
+    o.col(cx - 1.45, cz + 1.3, cx + 1.45, cz + 2.1);
+    o.col(cx + 1.35, cz, cx + 2.1, cz + 1.45);
+    // em cima do balcão: monitor (virado para dentro), campainha, vaso e a plaquinha na frente
     const mon = box(0.62, 0.38, 0.04, mat('#1b1e26', 0.4), 0.015);
-    mon.rotation.y = Math.PI / 2 + 0.25;
-    this.add(mon, 22.6, 1.42, cz - 0.6);
-    this.add(box(0.05, 0.2, 0.05, mat('#1b1e26', 0.4), 0.01), 22.62, 1.18, cz - 0.6);
+    mon.rotation.y = 0.35;
+    this.add(mon, cx - 0.75, 1.42, cz + 1.45);
+    this.add(box(0.05, 0.2, 0.05, mat('#1b1e26', 0.4), 0.01), cx - 0.75, 1.18, cz + 1.48);
     const bell = new THREE.Mesh(new THREE.SphereGeometry(0.07, 16, 8, 0, Math.PI * 2, 0, Math.PI / 2), mat('#d9b46a', 0.25, 0.85));
-    this.add(bell, 21.9, 1.12, cz + 0.35);
-    this.add(o.makePlant(0.55, 2), 22.3, 1.12, cz + 1.1);
+    this.add(bell, cx + 0.55, 1.12, cz + 1.75);
+    this.add(o.makePlant(0.55, 2), cx + 1.45, 1.12, cz + 1.2);
     const plate = makeSign({ text: 'RECEPÇÃO', sub: 'identifique-se (ou finja)', icon: 'bell', accent: '#c9a55a', theme: 'dark', w: 0.7, h: 0.2, glow: 0.3 });
-    plate.rotation.y = -Math.PI / 2;
-    plate.rotation.z = 0;
-    this.add(plate, 21.82, 1.26, cz);
-    this.add(box(0.06, 0.1, 0.5, mat('#24262c', 0.3, 0.1), 0.01), 21.9, 1.14, cz);
-    // parede de ripas com o logo dourado
+    this.add(plate, cx, 0.75, cz + 1.99);
+    // parede de ripas com o logo dourado (leste, por cima do balcão de upgrades)
     const panel = new THREE.MeshStandardMaterial({ map: slatTex([10, 1]), roughness: 0.55 });
-    this.add(box(0.1, 3.9, 7.6, panel, 0), X1 - 0.06, 1.95, cz);
-    this.add(box(0.12, 0.06, 7.6, led, 0), X1 - 0.12, 3.94, cz);
+    this.add(box(0.1, 3.9, 7.6, panel, 0), X1 - 0.06, 1.95, UP_ZC);
+    this.add(box(0.12, 0.06, 7.6, led, 0), X1 - 0.12, 3.94, UP_ZC);
     const logo = new THREE.MeshStandardMaterial({ map: goldTextTex('BOSS KEY S.A.', 'DESDE 1998 · SINERGIA, FOCO E CAFÉ'), transparent: true, roughness: 0.3, metalness: 0.6, emissive: '#ffd59a', emissiveIntensity: 0.25 });
     logo.emissiveMap = logo.map;
-    this.plane(4.6, 1.15, logo, X1 - 0.13, 2.6, cz, -Math.PI / 2);
-    // cadeira da recepcionista
+    this.plane(4.6, 1.15, logo, X1 - 0.13, 3.35, UP_ZC, -Math.PI / 2);
+    // cadeira da recepcionista, no meio da meia-lua, virada para a porta da rua
     const chair = o.makeChair('#2b3246');
-    chair.rotation.y = -Math.PI / 2;
-    this.add(chair, 24.3, 0, cz + 0.6);
+    this.add(chair, cx, 0, cz + 0.2);
   }
 
   // ------------------------------------------------------------------ catracas (entre a porta e os elevadores)
   private buildGates() {
     const o = this.o;
-    const z = -29.7;
+    const z = GATE_Z;
     const inox = mat('#c4cad2', 0.25, 0.85);
     const top = mat('#1b1e26', 0.2, 0.2);
     const ok = new THREE.MeshBasicMaterial({ color: '#3ddc97', toneMapped: false });
@@ -392,9 +389,9 @@ export class LobbyScene {
       }
     }
     // balcãozinho do segurança
-    this.add(box(0.9, 1.05, 0.55, mat('#2b3246', 0.5), 0.04), 19.6, 0.525, z - 0.2);
-    this.add(box(1.0, 0.05, 0.65, top, 0.02), 19.6, 1.07, z - 0.2);
-    o.col(19.15, z - 0.48, 20.05, z + 0.08);
+    this.add(box(0.9, 1.05, 0.55, mat('#2b3246', 0.5), 0.04), 18.9, 0.525, z - 0.2);
+    this.add(box(1.0, 0.05, 0.65, top, 0.02), 18.9, 1.07, z - 0.2);
+    o.col(18.45, z - 0.48, 19.35, z + 0.08);
   }
 
   // ------------------------------------------------------------------ lojinha (oeste)
@@ -484,9 +481,17 @@ export class LobbyScene {
     }
   }
 
-  // ------------------------------------------------------------------ balcão de upgrades (ilha de frente para a lojinha)
+  // ------------------------------------------------------------------ balcão de upgrades (parede leste, de frente para a lojinha)
   private buildUpgrades() {
     const o = this.o;
+    // nicho como o da lojinha: duas paredes laterais saindo da parede leste
+    const tealWall = mat('#e6f1ef', 0.7);
+    const edge = mat('#14565b', 0.55);
+    for (const z of [UP_ZC - 4.25, UP_ZC + 4.25]) {
+      this.add(box(3.9, 3.5, 0.16, tealWall, 0.02), X1 - 1.95, 1.75, z);
+      this.add(box(0.2, 3.5, 0.22, edge, 0.02), X1 - 3.9, 1.75, z);
+      o.col(X1 - 4.0, z - 0.1, X1, z + 0.1, true);
+    }
     const XU = UP_X;
     const n = 9;
     const step = 0.86;
@@ -646,7 +651,7 @@ export class LobbyScene {
     const cx = (L + R) / 2;
     // céu ao fundo (proporção certa) e prédios de verdade na frente dele
     const sky = this.basic(streetSkyTex());
-    this.plane(160, 70, sky, cx, 24, -2.65, Math.PI);
+    this.plane(160, 70, sky, cx, 24, FACADE + 1.55, Math.PI);
     // calçadas, meio-fio, pista
     const pav = this.outMat('#ffffff', 0.9);
     pav.map = pavingTex([len / 2.4, (Z1 - CURB) / 2.4]);
@@ -753,7 +758,7 @@ export class LobbyScene {
     this.add(box(2.6, 0.08, 0.45, this.outMat('#c98f55', 0.7), 0.02), 31, 0.45, CURB - 1.3);
     // carros
     const colors = ['#e5484d', '#4da3ff', '#f2efe6', '#ffd23f', '#2b3246', '#3ddc97'];
-    const lanes = [CURB + 1.9, ROAD_FAR - 1.9];
+    const lanes = [CURB + 1.3, ROAD_FAR - 1.3];
     for (let k = 0; k < 6; k++) {
       const dir = k % 2 ? -1 : 1;
       const g = this.makeCar(colors[k]);
@@ -800,10 +805,10 @@ export class LobbyScene {
     };
     pl('#ffe2b8', 6, 13, 10, 4.3, -27.4);
     pl('#ffe2b8', 6, 13, 20, 4.3, -27.4);
-    pl('#ffd9a6', 5, 12, 15, 3.0, -25.2);
+    pl('#ffd9a6', 5, 12, REC.x, 3.0, REC.z);
     pl('#ffe8c8', 4.5, 10, 15, 4.3, -32.4);
     pl('#ffd08a', 4, 7, SHOP_X - 0.6, 2.9, -28.5);
-    pl('#ffd59a', 3, 7, 23.2, 3.4, -27.4);
+    pl('#ffd59a', 3, 7, UP_X + 0.6, 3.4, UP_ZC);
   }
 
   /**

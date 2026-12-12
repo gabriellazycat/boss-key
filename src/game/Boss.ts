@@ -1,6 +1,6 @@
 import * as THREE from 'three';
 import { Ball } from '../entities/Ball';
-import { W, type Bathroom } from '../world/Office';
+import { W, bossW, type Bathroom } from '../world/Office';
 import { B, X9_PATROL, type BossKind } from '../balance';
 import type { Worker } from './Worker';
 import type { Game } from './Game';
@@ -43,8 +43,8 @@ export class Boss {
   private identified = false;
   private checkT = 0;
   readonly home: THREE.Vector3;
-  private readonly doorIn = W(10, 3.2);
-  private readonly doorOut = W(10, 4.9);
+  private readonly doorIn = bossW(10, 3.2);
+  private readonly doorOut = bossW(10, 4.9);
   private suspiciousOf: BossTarget | null = null;
   private lookTarget: THREE.Vector3 | null = null;
   /** Fim da última ronda (tempo do dia). */
@@ -134,13 +134,38 @@ export class Boss {
     if (this.state === 'chase' || this.state === 'wait' || this.state === 'leave' || this.away) return false;
     this.talkW = w;
     this.talkUntil = this.game.time + secs;
+    this.talkMax = secs;
     this.game.juice.text(this.ball.headWorld().add(new THREE.Vector3(0, 1.2, 0)), '🗣 ah, oi!', 'ft-emote', 1.6);
     return true;
   }
 
-  /** Papo em andamento (segundos restantes, 0 = ninguém conversando). */
+  /** Papo em andamento (segundos restantes, 0 = ninguém conversando). No cliente vem do host (`netTalk`). */
   get talkLeft() {
+    if (this.netTalk) return this.netTalk.left;
     return this.talkW ? Math.max(0, this.talkUntil - this.game.time) : 0;
+  }
+
+  /** Teto da barra do papo (o maior tempo pela frente que ele já teve nesta conversa). */
+  talkMax = 0;
+  /** Cliente: o papo como o host mandou (restante, teto, quem conversa). */
+  netTalk: { left: number; max: number; who: Worker | null } | null = null;
+
+  /** Quem está conversando com ele agora (no cliente, pelo snapshot). */
+  get talker() {
+    return this.netTalk ? this.netTalk.who : this.talkW;
+  }
+
+  /** Papo com ritmo (v0.12): acerto estica, erro encurta. Nunca passa de `max` s pela frente. */
+  extendTalk(secs: number, max: number) {
+    if (!this.talkW) return;
+    const t = this.game.time;
+    this.talkUntil = Math.min(t + max, Math.max(t, this.talkUntil + secs));
+    this.talkMax = Math.max(this.talkMax, this.talkUntil - t);
+  }
+
+  /** Quem conversava saiu do papo (Q no minigame): ele volta ao que fazia. */
+  endTalk() {
+    this.talkUntil = this.game.time;
   }
 
   /** Assusta quem está em `p`? Quem ronda o dia todo só assusta de perto, e nunca na pausa. */
@@ -265,6 +290,10 @@ export class Boss {
 
   reset() {
     this.talkW = null;
+    this.talkMax = 0;
+    this.netTalk = null;
+    // perseguição de ontem (quem foi demitido correndo) não vale hoje: fechava todo minigame de quem ele perseguia
+    this.chaseW = null;
     this.patrolling = false;
     this.onBreak = null;
     this.wcBath = null;
@@ -385,7 +414,7 @@ export class Boss {
     this.onBreak = cafe ? 'cafe' : 'wc';
     this.ball.setProp(cafe ? 'mug' : 'roll');
     const stay = rand(X9_PATROL.breakTime);
-    if (cafe) return { kind: 'point', p: W(4.3, 21.25), stay, why: 'break' };
+    if (cafe) return { kind: 'point', p: W(25.3, 9.3), stay, why: 'break' };
     this.wcBath = o.nearestBath(this.pos);
     return { kind: 'point', p: this.wcBath.out.clone(), stay, why: 'break' };
   }
@@ -488,7 +517,7 @@ export class Boss {
     switch (this.state) {
       case 'office': {
         b.setEye('normal');
-        this.face(W(10, 6), dt);
+        this.face(bossW(10, 6), dt);
         break;
       }
       case 'wait': {

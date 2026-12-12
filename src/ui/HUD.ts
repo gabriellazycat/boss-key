@@ -105,6 +105,14 @@ export class HUD {
   private splatEl = h('div', 'splat');
   private callEl = h('div', 'call');
   private callT = 0;
+  /** Post-it da missão do time (v0.12): a sua próxima ação, de quem você depende e quem segura o chefe. */
+  private noteEl = h('div', 'mnote');
+  /** Perigo durante (v0.12): olho (ele te vê), ouvido (ele te ouviu) e a seta de onde ele vem. */
+  private dangerEl = h('div', 'danger', '<i class="dg-eye">👁</i><i class="dg-ear">👂</i>');
+  private arrowEl = h('div', 'dg-arrow', '<i>➤</i>');
+  /** Depois (v0.12): o que te pegou e o que teria evitado. */
+  private punishEl = h('div', 'punish');
+  private punishT = 0;
   private lastFun = 0;
   private funPulse = 0;
   private subQueue: { el: HTMLElement; t: number }[] = [];
@@ -125,8 +133,9 @@ export class HUD {
     this.root.append(tr, this.funHintEl, this.banner);
 
     const left = h('div', 'left');
-    // objetivos de FUN só no PC (aba ★ Objetivos); aqui embaixo do cartão, o trabalho do dia
-    left.append(this.goalEl, this.tasks);
+    // detalhe dos objetivos de FUN no PC (aba ★ Objetivos); o post-it no topo da coluna mostra a próxima ação da missão
+    // e, depois de lida a aba, as diversões do dia. Embaixo do cartão, o trabalho do dia.
+    left.append(this.noteEl, this.goalEl, this.tasks);
     this.root.append(left);
 
     this.funWrap.append(h('div', 'fun-title', 'FUN'), this.funGhost, this.funFill, this.funMeta, this.funVal);
@@ -137,7 +146,50 @@ export class HUD {
     this.promptEl.append(this.promptRing, h('span', 'prompt-txt'));
     this.meterEl.append(this.meterLbl, h('div', 'meter-track'));
     (this.meterEl.lastChild as HTMLElement).append(this.meterFill, h('div', 'meter-zone'));
-    this.root.append(this.markersEl, this.crackEl, this.cross, this.toastEl, this.promptEl, this.meterEl, this.subs, this.sayEl, this.popupEl, this.controlsEl, this.ghostEl, this.pickerEl, this.emoteEl, this.callEl, this.splatEl, this.helpEl);
+    this.root.append(this.markersEl, this.crackEl, this.cross, this.toastEl, this.promptEl, this.meterEl, this.subs, this.sayEl, this.popupEl, this.controlsEl, this.ghostEl, this.pickerEl, this.emoteEl, this.callEl, this.splatEl, this.helpEl, this.dangerEl, this.arrowEl, this.punishEl);
+  }
+
+  /** Post-it da missão: título, a SUA próxima ação, dependências, o papo em andamento e as diversões do dia (null esconde). */
+  note(head: string | null, action = '', deps: string[] = [], talk: string[] = [], small: string[] = []) {
+    this.noteEl.classList.toggle('on', !!head);
+    if (!head) return;
+    const sm = small.length ? `<div class="mn-sm">${small.join('')}</div>` : '';
+    const html = `<div class="mn-t">OBJETIVOS DO DIA</div><div class="mn-h">${head}</div><div class="mn-a">${action}</div>${deps.map((d) => `<div class="mn-dep">${d}</div>`).join('')}${talk.join('')}${sm}`;
+    if (this.noteEl.innerHTML === html) return;
+    const bump = this.noteEl.dataset.a !== action;
+    this.noteEl.innerHTML = html;
+    this.noteEl.dataset.a = action;
+    if (bump) {
+      this.noteEl.classList.remove('bump');
+      void this.noteEl.offsetWidth;
+      this.noteEl.classList.add('bump');
+    }
+  }
+
+  /** Olho (0 fechado, 0,45 de olho, 1 te vendo), ouvido aceso e a seta de onde o chefe vem (ângulo na tela). */
+  danger(eye: number, ear: boolean, arrow: { ang: number; hot: boolean } | null) {
+    const e = this.dangerEl;
+    e.classList.toggle('eye-half', eye > 0 && eye < 1);
+    e.classList.toggle('eye-on', eye >= 1);
+    e.classList.toggle('ear-on', ear);
+    this.arrowEl.classList.toggle('on', !!arrow);
+    if (!arrow) return;
+    this.arrowEl.classList.toggle('hot', arrow.hot);
+    // num anel em volta da mira (perto do olho e longe dos painéis do canto), apontando para fora
+    const rx = Math.min(innerWidth, innerHeight) * 0.2;
+    const ry = rx;
+    const x = innerWidth / 2 + Math.cos(arrow.ang) * rx;
+    const y = innerHeight / 2 - Math.sin(arrow.ang) * ry;
+    this.arrowEl.style.transform = `translate(${x}px, ${y}px) translate(-50%, -50%) rotate(${-arrow.ang}rad)`;
+  }
+
+  /** Cartão de punição: o que te pegou (`why`) e a dica do que teria evitado. */
+  punish(head: string, why: string, tip: string) {
+    this.punishEl.innerHTML = `<div class="pn-h">⚠ ${head}</div><div class="pn-w">${why}</div><div class="pn-t">💡 ${tip}</div>`;
+    this.punishEl.classList.remove('on');
+    void this.punishEl.offsetWidth;
+    this.punishEl.classList.add('on');
+    this.punishT = 6.5;
   }
 
   show(on: boolean) {
@@ -158,7 +210,7 @@ export class HUD {
     this.funWrap.classList.toggle('met', done);
     this.funMeta.style.display = 'none';
     const mine = team !== v ? ` <small>· você ${Math.floor(v)}</small>` : '';
-    const html = `${Math.floor(team)} / ${goal}${done ? ' ✓' : ''}${mine} <small>· run ${Math.floor(total + v)}</small>`;
+    const html = `${Math.floor(team)} / ${goal}${done ? ' ✓' : ''}${mine} <small>· total ${Math.floor(total + v)}</small>`;
     if (this.funVal.innerHTML !== html) this.funVal.innerHTML = html;
   }
 
@@ -261,7 +313,7 @@ export class HUD {
   }
 
   /** Ícones de FUN sobre os lugares (x/y já em pixels da tela). */
-  setMarkers(list: { x: number; y: number; icon: string; text: string }[]) {
+  setMarkers(list: { x: number; y: number; icon: string; text: string; cls?: string }[]) {
     while (this.markEls.length < list.length) {
       const el = h('div', 'mark');
       this.markersEl.append(el);
@@ -291,7 +343,11 @@ export class HUD {
       el.style.transform = `translate(${m.x}px, ${m.y}px) translate(-50%, -100%)`;
       const html = `<i>${m.icon}</i><span>${m.text}</span>`;
       if (el.innerHTML !== html) el.innerHTML = html;
-      el.classList.toggle('quiet', i !== focus);
+      el.classList.toggle('quiet', i !== focus && m.cls !== 'talk');
+      // frentes da missão do time: a sua em destaque, a de um colega mais apagada
+      el.classList.toggle('mine', m.cls === 'mine');
+      el.classList.toggle('taken', m.cls === 'taken');
+      el.classList.toggle('talk', m.cls === 'talk');
       el.classList.remove('mini');
       let r = el.getBoundingClientRect();
       if (placed.some((p) => overlap(r, p))) {
@@ -434,6 +490,10 @@ export class HUD {
     if (this.callT > 0) {
       this.callT -= dt;
       if (this.callT <= 0) this.callEl.classList.remove('on');
+    }
+    if (this.punishT > 0) {
+      this.punishT -= dt;
+      if (this.punishT <= 0) this.punishEl.classList.remove('on');
     }
     if (this.controlsT > 0) {
       this.controlsT -= dt;

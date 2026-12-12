@@ -149,17 +149,20 @@ const CASES = {
     // v0.11: ser visto com o item enche a barra (grave); o caso testa a missão, então o chefe fica fora de cena
     for (const b of g.bosses) b.ball.root.visible = false;
     const steps0 = M.steps().map((x) => x[1]).join(',');
-    const wrong = M.cands.find((i) => i !== M.keySpot);
+    // v0.12: o solo tem 1 chave (M.hide[0]); no multi são máx(2, N÷2), giradas juntas
+    const key = M.hide[0];
+    const wrong = M.cands.find((i) => i !== key);
     window.__go(M.spots[wrong].pos);
     M.hostAct(g.player, `m:empty${wrong}`);
-    window.__go(M.spots[M.keySpot].pos);
-    M.hostAct(g.player, `m:found${M.keySpot}`);
+    window.__go(M.spots[key].pos);
+    M.hostAct(g.player, `m:found${key}`);
     ev.push(`chave: etapa ${M.step}`);
-    window.__go(M['drawer']);
-    M.hostAct(g.player, 'm:drawer');
+    window.__go(g.office.P.bossDrawerStand); // de pé na frente da gaveta (a gaveta fica dentro da mesa do chefe; ali a colisão empurra)
+    M.hostAct(g.player, 'm:lock0');
     const opened = M.step === 1 && (M.flags & 16) > 0;
     window.step(0.6);
     const slid = g.office.bossDrawer.k > 0.8 && g.office.bossDrawer.gold.visible;
+    ev.push(`pos→gaveta ${g.player.ball.pos.distanceTo(M['drawer']).toFixed(2)} m, na sala=${g.office.inBossRoom(g.player.ball.pos)}, P=${['x','z'].map((k) => g.player.ball.pos[k].toFixed(1))}, stand=${['x','z'].map((k) => g.office.P.bossDrawerStand[k].toFixed(1))}, gaveta=${['x','z'].map((k) => M['drawer'][k].toFixed(1))}`);
     M.hostAct(g.player, 'm:grab');
     const it = g.items.get('gramp');
     ev.push(`gaveta: abriu=${opened}, deslizou=${slid}, etapa ${M.step}, item ${it.status}`);
@@ -171,7 +174,7 @@ const CASES = {
     window.step(0.3);
     const gain = g.player.fun - fun0;
     ev.push(`escondeu: feita=${M.done}, +${gain.toFixed(1)} FUN (meta ${g.goal}); subtarefas no começo: ${steps0}`);
-    return { ok: M.done && opened && slid && gain >= g.goal * 0.6 && holding && steps0 === 'now,todo,todo', evidence: ev.join(' · ') };
+    return { ok: M.done && opened && slid && gain >= g.goal * 0.6 && holding && steps0 === 'now,todo,todo,todo', evidence: ev.join(' · ') };
   },
 
   flagrante: () => {
@@ -201,7 +204,8 @@ const CASES = {
     g.missions.step = 2;
     it.status = 'held';
     it.holders = [g.player];
-    window.tp(10, 12, 180, 0.2);
+    // no corredor, olhando para o oeste: 11 m livres na frente (na sala, a mesa de reunião segurava o arremesso)
+    window.tp(19.5, 7.1, 90, 0.2);
     document.querySelector('canvas').dispatchEvent(new MouseEvent('mousedown', { button: 2 }));
     window.step(0.8);
     const charging = g.pc.throwing;
@@ -230,20 +234,23 @@ const CASES = {
   relogio: () => {
     const g = window.__day(1, 'relogio');
     const M = g.missions;
-    const it = g.items.get('banco');
+    // v0.12: um banquinho por relógio (banco0, banco1 com 4+ jogadores)
+    const C = M.clockSpots[0];
+    const it = g.items.get('banco0');
     window.__go(it.pos);
-    g.items.apply(g.player, 'pick', 'banco');
+    g.items.apply(g.player, 'pick', 'banco0');
     window.step(0.1);
     const s1 = M.step;
-    window.__go(M['clockSpot']);
-    M.hostAct(g.player, 'm:stool');
+    window.__go(C.at);
+    M.hostAct(g.player, 'm:stool0');
     const s2 = M.step;
     const d0 = g.duration;
-    M.hostAct(g.player, 'm:clock');
+    M.hostAct(g.player, 'm:clock0');
+    window.step(0.05);
     const d1 = g.duration;
-    g.items.apply(g.player, 'pick', 'banco');
-    window.__go(M['stoolHome']);
-    M.hostAct(g.player, 'm:return');
+    g.items.apply(g.player, 'pick', 'banco0');
+    window.__go(C.stoolHome);
+    M.hostAct(g.player, 'm:return0');
     window.step(0.2);
     return { ok: s1 === 1 && s2 === 2 && d0 - d1 === 30 && M.done, evidence: `etapas ${s1}→${s2}; expediente ${d0}→${d1} s; feita=${M.done}` };
   },
@@ -276,8 +283,8 @@ const CASES = {
   papel: () => {
     const g = window.__day(1, 'papel');
     const M = g.missions;
-    window.__go(M.spots[M.keySpot].pos);
-    M.hostAct(g.player, `m:found${M.keySpot}`);
+    window.__go(M.spots[M.hide[0]].pos);
+    M.hostAct(g.player, `m:found${M.hide[0]}`);
     window.__go(M['bossPc']);
     M.hostAct(g.player, 'm:pc');
     window.step(0.2);
@@ -359,7 +366,16 @@ const CASES = {
     const p = main.pos.clone().addScaledVector(main.forward(), 1.8);
     g.player.ball.setPos(p.x, p.z);
     g.startTalk(main);
+    // v0.12: o papo é um minigame de ritmo — acertar 3 vezes estica a conversa
+    const mg0 = g.minigame.kind;
     window.step(1);
+    const left1 = main.talkLeft;
+    // acerto estica, erro encurta
+    g['talkBeat'](true);
+    const hitOk = main.talkLeft > left1 + 1;
+    const l2 = main.talkLeft;
+    g['talkBeat'](false);
+    const missOk = main.talkLeft < l2 - 2;
     const talking = main.talkW === g.player;
     const pos0 = main.pos.clone();
     window.step(3);
@@ -369,7 +385,7 @@ const CASES = {
     const blindBehind = !main.sees(behind);
     g.player.ball.setPos(p.x + 6, p.z);
     window.step(0.5);
-    return { ok: bank === 16 && talking && still && blindBehind && !main.talkW, evidence: `8 acertos → ${bank} s; conversando=${talking}, parado=${still}, atrás livre=${blindBehind}, afastou → papo acabou=${!main.talkW}` };
+    return { ok: bank === 16 && mg0 === 'ritmo' && hitOk && missOk && talking && still && blindBehind && !main.talkW, evidence: `8 acertos → ${bank} s; painel ${mg0}, ${left1.toFixed(1)} s de papo depois de 1 s; acerto estica=${hitOk}, erro encurta=${missOk}; conversando=${talking}, parado=${still}, atrás livre=${blindBehind}, afastou → papo acabou=${!main.talkW}` };
   },
 
   vigilancia: () => {
@@ -436,7 +452,7 @@ const CASES = {
 const SHOTS = [
   ['painel-fios', () => {
     window.__day(2);
-    window.cam(10, 1.7, 12, 10, 1.6, 4);
+    window.cam(15, 1.7, 13, 15, 1.6, 8.6);
     window.game.minigame.start({ kind: 'fios', title: '🖨 Travar a impressora', hint: 'troque os fios: ela vai apitar', onDone: () => {} });
     window.step(0.1);
   }],
@@ -448,21 +464,21 @@ const SHOTS = [
   ['lista-subtarefas', () => {
     window.game.minigame.close(true);
     window.__day(0, 'grampeador');
-    window.tp(4.5, 12.6, 0, 0.1);
+    window.tp(15, 10, 0, 0.1);
   }],
   ['quadro-agenda', () => {
     window.quickstart(1);
     window.skipElevator();
-    window.cam(5.4, 1.65, 5.9, 4.9, 1.6, 4.1);
+    window.cam(9.3, 1.65, 7.6, 9.3, 1.6, 5.7);
   }],
   ['camera-cone', () => {
     window.__day(3);
     window.step(4);
-    window.cam(9, 2.6, 15, 3, 0, 8);
+    window.cam(16, 2.6, 15.5, 11, 0, 10);
   }],
   ['arquivo-e-cabideiro', () => {
     window.__day(2);
-    window.cam(10.5, 1.7, 16.5, 12.6, 1.0, 19.3);
+    window.cam(12.5, 1.7, -2.5, 9.6, 1.0, -0.5);
   }],
 ];
 

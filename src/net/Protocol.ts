@@ -26,8 +26,11 @@ export type Carry = 'coffee' | 'report' | 'doc' | 'galao' | null;
  */
 export type PlayerState = [number, number, number, number, 0 | 1, 0 | 1, string | null, 0 | 1, 0 | 1, 0 | 1, number, number, Carry, string, 0 | 1, 0 | 1, 0 | 1, number?, number?, number?, string?, (0 | 1)?, string?, string?];
 
-/** Estado de uma chefia: [kind, visible, x, z, yaw, eye, flashlight, state, ronda longa] (`state` decide faixa, batimento e vinheta no cliente). */
-export type BossState = [string, 0 | 1, number, number, number, string, 0 | 1, string, (0 | 1)?];
+/**
+ * Estado de uma chefia: [kind, visible, x, z, yaw, eye, flashlight, state, ronda longa, papo restante (décimos de s),
+ * papo máximo (décimos), id de rede de quem conversa] (`state` decide faixa, batimento e vinheta no cliente).
+ */
+export type BossState = [string, 0 | 1, number, number, number, string, 0 | 1, string, (0 | 1)?, number?, number?, string?];
 
 /**
  * Eventos do dia espelhados no cliente: [luz %, fatias de pizza/bolo (-1 = nada na cozinha), impressora travada, blecaute,
@@ -80,7 +83,7 @@ export type HostMsg =
   /** Snapshot: relógio do dia, todos os jogadores (inclusive o host), chefias e eventos. */
   /** `d` = dia do snapshot: o cliente ignora os atrasados de outro dia (ex.: "demitido" de ontem chegando depois da virada). */
   /** `el` = relógio do elevador do host (a fala do chefe e a porta andam juntas em todas as janelas). */
-  | { t: 'snap'; clock: number; d: number; p: Record<string, PlayerState>; b: BossState[]; ev: EventState; c?: ClientState[]; ds?: number[]; it?: ItemState[]; m?: number[]; sv?: number[]; el?: number }
+  | { t: 'snap'; clock: number; d: number; p: Record<string, PlayerState>; b: BossState[]; ev: EventState; c?: ClientState[]; ds?: number[]; it?: ItemState[]; m?: unknown; sv?: number[]; el?: number }
   /** Sala: dia atual, eventos sorteados para ele, a mesa (slot) de cada um e a fase do host; enviado sempre que alguém entra/sai. */
   | { t: 'room'; day: number; evs: string[]; wx: string; slots: Record<string, number>; playing: boolean; ph?: string }
   /**
@@ -116,6 +119,8 @@ export type HostMsg =
   | { t: 'bought'; id: string; ok: boolean; why: string }
   /** Aviso curto só para um jogador (ex.: o host recusou pegar o item). */
   | { t: 'toast'; s: string }
+  /** Aviso para o time todo (v0.12): a missão voltou uma etapa e o porquê. */
+  | { t: 'team'; a: string; s: string }
   | { t: 'bye' };
 
 export type NetMsg = ClientMsg | HostMsg;

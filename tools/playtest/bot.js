@@ -259,6 +259,18 @@
           const zEnd = Math.abs((a.z + nav.goal.z) / 2 - bz.minZ) < Math.abs((a.z + nav.goal.z) / 2 - bz.maxZ) ? bz.minZ - 0.9 : bz.maxZ + 0.9;
           nav.path.splice(nav.path.length - 1, 0, new V3(cx + (a.x > cx ? 0.9 : -0.9), 0, zEnd), new V3(cx - (a.x > cx ? 0.9 : -0.9), 0, zEnd));
         }
+        // v0.12: a recepção em meia-lua fica no meio do hall (planta 15, −27): se a reta passa por ela, contorna pelo
+        // lado mais perto e atravessa as catracas pela pista larga do meio (planta z −31)
+        // (o trecho que importa é de onde se está até o primeiro ponto do caminho: a porta da cabine, ou o alvo)
+        const rc = new V3(5, 0, -39);
+        const b = nav.path[0];
+        const seg = b.clone().sub(p);
+        const k = clamp(((rc.x - p.x) * seg.x + (rc.z - p.z) * seg.z) / Math.max(1e-6, seg.x * seg.x + seg.z * seg.z), 0, 1);
+        if (Math.hypot(p.x + seg.x * k - rc.x, p.z + seg.z * k - rc.z) < 2.6) {
+          const s = (p.x + b.x) / 2 >= rc.x ? 1 : -1;
+          const pts = [new V3(rc.x + s * 2.9, 0, rc.z), new V3(rc.x, 0, -42.0)].sort((u, v) => d2(p, u) - d2(p, v));
+          nav.path.unshift(...pts);
+        }
       } else nav.path = g.nav.find(new V3(p.x, 0, p.z), nav.goal) ?? [];
       nav.still = 0;
       nav.lastPos = p.clone();
@@ -814,13 +826,16 @@
       const cab = new V3(5, 0, -49.6);
       const r = walkTo(cab, 0.5, dt);
       if (r === 'stuck') g.skipElevator();
+      // sala: dentro da cabine marca PRONTO; a porta só fecha quando o time inteiro estiver pronto
+      if (g.net && g.office.inLobbyCabin(g.player.ball.pos) && !g.net.ready && (gl.st.t = (gl.st.t ?? 0) + dt) > 1.5) g.net.setReady(true);
       return 'run';
     },
-    // 18:00: anda até a cabine do elevador do escritório (a porta fecha e desce sozinha)
+    // 18:00: anda até a cabine do elevador do escritório; na sala marca PRONTO lá dentro (a porta fecha e desce sozinha)
     g_leaving(gl, dt) {
       const cab = new V3(5, 0, -9.2);
       const r = walkTo(cab, 0.5, dt);
       if (r === 'stuck') g.skipElevator();
+      if (g.net && g.office.inElevator(g.player.ball.pos) && !g.net.ready && (gl.st.t = (gl.st.t ?? 0) + dt) > 1.5) g.net.setReady(true);
       return 'run';
     },
     // à noite: compra (conforme o perfil) o que der com o vale e vai para casa pela porta da rua
@@ -828,7 +843,7 @@
       gl.st.t = (gl.st.t ?? 0) + dt;
       if (gl.st.t < 2) return 'run';
       gl.st.plan ??= g.shop.offers.map((id, i) => ({ i, id })).filter(() => rnd() < this.prof.shop);
-      const next = gl.st.plan.find((o) => !o.tried && !g.shop.soldOut(o.id) && g.wallet >= g.shop.price(o.id));
+      const next = gl.st.plan.find((o) => !o.tried && !g.shop.soldOut(o.id) && g.wallet >= g.shop.price(o.id, g.headcount));
       if (next) {
         gl.st.u ??= {};
         next.before ??= g.shop.count(next.id);

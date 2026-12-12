@@ -50,6 +50,10 @@ export interface Interactable {
   needView?: boolean;
   /** Prioridade extra na escolha (telefone tocando ganha da cadeira). */
   prio?: number;
+  /** Minigame largado no meio (Q, perseguição): o que acontece (ex.: pôster fica torto). */
+  cancel?: () => void;
+  /** Missão do time (v0.12): começar aqui põe o seu nome nesta frente. */
+  claim?: string;
 }
 
 interface Paper {
@@ -65,7 +69,7 @@ interface Paper {
   life: number;
 }
 
-const BOUNDS = { minX: -MAP.ox + 0.4, maxX: MAP.ox - 0.4, minZ: -MAP.oz - MAP.north + 0.4, maxZ: MAP.oz - 0.4 };
+const BOUNDS = { minX: -MAP.ox + 0.4, maxX: MAP.w - MAP.ox - 0.4, minZ: -MAP.oz - MAP.north + 0.4, maxZ: MAP.d - MAP.oz - 0.4 };
 /** Térreo (hall + cabine do elevador de baixo). */
 const LOBBY_BOUNDS = { minX: LOBBY.west - MAP.ox + 0.4, maxX: LOBBY.east - MAP.ox - 0.4, minZ: LOBBY_DZ - MAP.oz + 0.4, maxZ: LOBBY.south - MAP.oz - 0.4 };
 
@@ -510,14 +514,14 @@ export class Player {
       ((): Interactable => {
         const job = g.tasks.trayAction();
         return {
-          id: 'tray', pos: P.tray.clone().setZ(P.tray.z + 0.6), r: 1.4, hold: 0,
+          id: 'tray', pos: P.trayUse.clone(), r: 1.4, hold: 0,
           label: job ? job.label : this.carrying === 'coffee' ? '<kbd>E</kbd>Entregar café ao chefe' : 'bandeja do chefe',
           ok: () => (job ? job.ok : this.carrying === 'coffee'),
           act: () => (job ? job.act() : g.deliver()),
         };
       })(),
       {
-        id: 'water', pos: o.P.coffee.clone().set(o.P.coffee.x - 3.6, 0, o.P.coffee.z - 0.6), r: 1.2, hold: 0.8,
+        id: 'water', pos: o.P.water.clone(), r: 1.2, hold: 0.8,
         label: '<kbd>E</kbd>Beber água', ok: () => true,
         act: () => {
           g.audio.play('plop', 0.8);
@@ -540,7 +544,7 @@ export class Player {
         act: () => {
           this.hideT = B.BATHROOM_HIDE;
           this.hideBath = bath;
-          this.camYaw = Math.PI;
+          this.camYaw = bath.hideYaw;
           this.camPitch = 0.05;
           this.ball.setPos(bath.hidePos.x, bath.hidePos.z);
           this.setMode('hide');
@@ -984,12 +988,13 @@ export class Player {
       const b = best;
       this.workPanel = b.id.startsWith('w-');
       this.panelId = b.id;
+      if (b.claim) g.missions.claim(b.claim);
       if (b.mg)
         g.minigame.start({
           ...b.mg,
           onDone: (r) => b.act(r),
-          // largar o pôster no meio deixa torto (evidência)
-          onCancel: () => b.id.startsWith('m-poster') && g.missions.posterCancelled(Number(b.id.slice(8))),
+          // largar no meio: cada interação diz o que acontece (o pôster fica torto, quem segurava solta)
+          onCancel: () => b.cancel?.(),
         });
       else b.act();
       if (this.mode !== 'walk') return;

@@ -7,8 +7,8 @@ export class Nav {
   private readonly w: number;
   private readonly h: number;
   private readonly ox = -MAP.ox;
-  /** A grade começa 3 m antes da fachada norte (múltiplo da célula, para não deslocar as células de antes): cobre os banheiros e o fundo da sala do chefe. */
-  private readonly north = 3;
+  /** A grade começa `MAP.north` antes de z = 0 (múltiplo da célula, para não deslocar as células de antes): cobre o depósito. */
+  private readonly north = MAP.north;
   private readonly oz = -MAP.oz - this.north;
   private blocked: Uint8Array;
   /** Igual a `blocked`, sem os vãos de porta reabertos. */

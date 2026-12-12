@@ -1,7 +1,7 @@
 import * as THREE from 'three';
 import { CLIENTS } from '../balance';
 import { Ball } from '../entities/Ball';
-import { W } from '../world/Office';
+import { W, bossW } from '../world/Office';
 import { dq, dqa, q, qa, type ClientState } from '../net/Protocol';
 import type { Game } from './Game';
 
@@ -32,10 +32,10 @@ export class Clients {
   private list: Client[] = [];
   private schedule: number[] = [];
   private readonly elevOut = W(15, 6.4);
-  private readonly doorWait = W(10.9, 5.4);
-  private readonly doorOut = W(10, 4.9);
-  private readonly doorIn = W(10, 3.2);
-  private readonly chair = W(9.0, 0.75);
+  private readonly doorWait = W(8.5, 6.35);
+  private readonly doorOut = bossW(10, 4.9);
+  private readonly doorIn = bossW(10, 3.2);
+  private readonly chair = bossW(9.0, 0.75);
 
   constructor(private g: Game) {}
 

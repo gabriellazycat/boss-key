@@ -41,21 +41,23 @@ export class LobbyCrowd {
     g.r.scene.add(this.root);
     const post = (look: number, x: number, z: number, yaw: number, when: Extra['when'] = 'all') =>
       this.make(look, { post: { pos: W(x, z), yaw }, when });
-    post(3, 23.75, -27.4, -Math.PI / 2);
-    post(4, 19.6, -30.65, 0);
+    // recepcionista no meio da meia-lua (olhando a porta da rua), segurança das catracas e vendedor da lojinha
+    post(3, 15, -26.8, 0);
+    post(4, 18.9, -31.95, 0);
     post(5, 6.4, -27.9, Math.PI / 2);
-    // gente que chega e pega os elevadores de enfeite (some na porta deles e volta depois)
+    // gente que chega e pega o elevador (some na porta dele e volta depois); a recepção do meio se contorna pelos lados
     const door = W(15, LOBBY.south + 1.8);
-    const inGate = W(15, -28.0);
-    const outGate = W(15, -31.0);
-    this.make(0, { route: [door, W(15, LOBBY.south - 1.2), W(15.2, -25.5), inGate, outGate, W(10.5, LOBBY_DZ + ELEV_F + 0.6)], hideAtEnds: true, wait: 1.5, when: 'am' });
-    this.make(1, { route: [W(19.5, LOBBY_DZ + ELEV_F + 0.6), W(15.3, -31.0), W(14.8, -28.0), W(14.6, -25), W(15, LOBBY.south - 1.2), door], hideAtEnds: true, wait: 6, when: 'all' });
-    this.make(2, { route: [W(10.5, LOBBY_DZ + ELEV_F + 0.6), W(14.8, -31.0), W(15.2, -28.0), W(15.4, -24.6), W(15, LOBBY.south - 1.2), door], hideAtEnds: true, wait: 11, when: 'pm' });
-    // um visitante esperando na recepção e alguém lendo na espera (de manhã)
-    post(1, 20.9, -26.6, -Math.PI / 2 + 0.3, 'am');
+    const inGate = W(15, -30.2);
+    const outGate = W(15, -31.8);
+    const elev = W(15, LOBBY_DZ + ELEV_F + 0.6);
+    this.make(0, { route: [door, W(15, LOBBY.south - 1.2), W(17.6, -24.2), W(17.6, -29.4), inGate, outGate, elev], hideAtEnds: true, wait: 1.5, when: 'am' });
+    this.make(1, { route: [elev, W(15.3, -31.8), W(14.8, -30.2), W(12.4, -29.4), W(12.4, -24.2), W(15, LOBBY.south - 1.2), door], hideAtEnds: true, wait: 6, when: 'all' });
+    this.make(2, { route: [elev, W(14.8, -31.8), W(15.2, -30.2), W(17.6, -29.4), W(17.6, -24.2), W(15, LOBBY.south - 1.2), door], hideAtEnds: true, wait: 11, when: 'pm' });
+    // um visitante esperando na frente da recepção e alguém lendo na espera (de manhã)
+    post(1, 16.6, -24.0, Math.PI + 0.3, 'am');
     // na rua: gente passando pela calçada (atrás do vidro)
     for (let k = 0; k < 5; k++) {
-      const z = LOBBY.south + 2.6 + (k % 2) * 1.1;
+      const z = LOBBY.south + 1.0 + (k % 2) * 1.1;
       const a = W(-14, z);
       const b = W(44, z);
       this.make(k, { route: k % 2 ? [b, a] : [a, b], hideAtEnds: true, wait: 2 + k * 3.5, speed: 1.0 + (k % 3) * 0.25, when: 'all' });
@@ -81,11 +83,6 @@ export class LobbyCrowd {
   /** Posições de quem está à vista (para a porta automática abrir). */
   actors(out: THREE.Vector3[]) {
     for (const e of this.list) if (e.ball.root.visible && this.root.visible) out.push(e.ball.pos);
-  }
-
-  /** Corpos dos figurantes (o espelho da cabine recorta quem não aparece pela porta). */
-  roots(out: THREE.Object3D[]) {
-    for (const e of this.list) out.push(e.ball.root);
   }
 
   /** Só roda com o térreo em cena; `evening` troca o elenco (de manhã chega gente, à noite sai). */

@@ -70,7 +70,7 @@ async function inPage({ day, seed }) {
       for (const [k, val] of Object.entries(row))
         if (k !== 'mesa' && val !== 'ok') {
           // a porta é o aviso que importa; o caminho logo depois dela, se o próprio monitor tapar, é só um aviso
-          if (k.startsWith('caminho')) warns.push(`visão: mesa ${row.mesa}: ${k} → ${val}`);
+          if (k.startsWith('caminho') || k.startsWith('corredor')) warns.push(`visão: mesa ${row.mesa}: ${k} → ${val}`);
           else fail('visão', `mesa ${row.mesa}: ${k} → ${val}`);
         }
   }
@@ -114,14 +114,15 @@ async function inPage({ day, seed }) {
 
   // ---- escritório: liga ao início pela grade da navegação
   // dentro das paredes do escritório (fora delas não há colisor e tudo pareceria "livre")
-  const inside = (p) => Math.abs(p.x) < 9.9 && Math.abs(p.z) < 11.9;
+  // planta v0.12: x 0,9–28, z −7–17,6 (mundo = planta − (10, 12)); os vãos entre os cômodos ficam fora da Nav
+  const inside = (p) => p.x > -9.15 && p.x < 18.05 && p.z > -19.05 && p.z < 5.65;
   const conn = (p) => {
     if (!inside(p)) return false;
     const path = g.nav.find(start, p);
     const end = path?.[path.length - 1];
     return !!end && Math.hypot(end.x - p.x, end.z - p.z) < 0.6;
   };
-  const office = sweep(-9.75, 9.75, -11.75, 11.75, conn);
+  const office = sweep(-9.0, 17.75, -18.75, 5.5, conn);
 
   // ---- pombos: cada um precisa de um ponto livre e ligado a menos de 2,2 m (o alcance do "bater no vidro")
   const pigeons = o.outside.pigeons.map((pg, i) => {

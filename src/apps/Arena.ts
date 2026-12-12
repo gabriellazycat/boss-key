@@ -14,6 +14,8 @@ export interface ArenaLink {
   /** Um abate do time: um bot que eu derrubei, ou eu derrubado por um colega (quem cai confirma). */
   kill(): void;
   opened(): void;
+  /** v0.12: o meu boneco caiu enquanto a tela estava escondida (custa abate do time). */
+  hiddenDeath(): void;
 }
 
 interface Fighter {
@@ -70,7 +72,8 @@ export class Arena {
     return { ...f, x: 60 + Math.random() * (ARENA_W - 120), y: 60 + Math.random() * (ARENA_H - 120), a: 0, hp: HP, dead: 0, fireT: 1, tx: ARENA_W / 2, ty: ARENA_H / 2 };
   }
 
-  update(dt: number, inp: ScreenInput, mx: number, my: number) {
+  /** `hidden`: a tela está escondida — ninguém no controle, o boneco fica parado e pode cair. */
+  update(dt: number, inp: ScreenInput, mx: number, my: number, hidden = false) {
     const me = this.me;
     this.flash = Math.max(0, this.flash - dt * 5);
     this.feed = this.feed.filter((f) => (f.t -= dt) > 0);
@@ -84,7 +87,7 @@ export class Arena {
       const len = Math.hypot(ax, ay) || 1;
       me.x = clamp(me.x + (ax / len) * 240 * dt, 16, ARENA_W - 16);
       me.y = clamp(me.y + (ay / len) * 240 * dt, 16, ARENA_H - 16);
-      me.a = Math.atan2(my - me.y, mx - me.x);
+      if (!hidden) me.a = Math.atan2(my - me.y, mx - me.x);
       me.fireT -= dt;
       if (inp.down && me.fireT <= 0) {
         me.fireT = 0.22;
@@ -147,7 +150,8 @@ export class Arena {
           this.deaths++;
           const human = !s.by.startsWith('bot-');
           if (human) this.link.kill();
-          this.feed.push({ t: 3, s: `💀 você caiu (${human ? this.link.peers().find((p) => p.id === s.by)?.name ?? 'colega' : s.by.slice(4)})` });
+          if (hidden) this.link.hiddenDeath();
+          this.feed.push({ t: 3, s: `💀 você caiu${hidden ? ' PARADO (tela escondida): −1 abate do time' : ''} (${human ? this.link.peers().find((p) => p.id === s.by)?.name ?? 'colega' : s.by.slice(4)})` });
           this.sfx('boom');
         }
         continue;

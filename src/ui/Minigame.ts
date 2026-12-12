@@ -806,23 +806,36 @@ class Ritmo extends Mg {
   private need: number;
   private belt = 0;
   private zoneT = 0;
+  /** Papo (v0.12): sem fim — cada acerto/erro avisa o jogo e o painel mostra o tempo de conversa que resta. */
+  private endless: boolean;
+  private speed = 330;
   constructor(opts: Record<string, unknown>, sfx: Snd) {
     super(opts, sfx);
     this.need = Number(opts.n ?? 6);
+    this.endless = !!opts.endless;
     this.result = 0;
   }
   prog(): [number, number] | null {
-    return this.need <= 10 ? [this.hits, this.need] : null;
+    return !this.endless && this.need <= 10 ? [this.hits, this.need] : null;
+  }
+  liveHint() {
+    return this.endless ? 'Clique (ou F) no verde: cada acerto estica o papo, cada erro encurta.' : '';
+  }
+  private miss(msg: string) {
+    this.say(msg, msg === 'passou!' ? '#ffb36b' : '#ff6b6b');
+    this.bad();
+    this.result = Number(this.result) + 1;
+    (this.opts.onMiss as (() => void) | undefined)?.();
   }
   update(dt: number, io: MgIO) {
-    this.belt = (this.belt + dt * 330) % 28;
+    // papo: o ritmo acelera aos poucos (quanto mais longo, mais difícil segurar)
+    if (this.endless) this.speed = 300 + Math.min(220, this.hits * 9);
+    this.belt = (this.belt + dt * this.speed) % 28;
     this.zoneT = Math.max(0, this.zoneT - dt);
-    this.x += dt * 330;
+    this.x += dt * this.speed;
     if (this.x > 700) {
       this.x = -60;
-      this.say('passou!', '#ffb36b');
-      this.bad();
-      this.result = Number(this.result) + 1;
+      this.miss('passou!');
     }
     if (io.click || io.key('KeyF')) {
       if (Math.abs(this.x - 320) < 34) {
@@ -831,11 +844,10 @@ class Ritmo extends Mg {
         this.good(320, 215, '#3ddc97', 18);
         this.sfx('stamp', 0.7);
         this.x = -60 - Math.random() * 120;
-        if (this.hits >= this.need) this.done = true;
+        (this.opts.onHit as (() => void) | undefined)?.();
+        if (!this.endless && this.hits >= this.need) this.done = true;
       } else {
-        this.say('fora do tempo', '#ff6b6b');
-        this.bad();
-        this.result = Number(this.result) + 1;
+        this.miss('fora do tempo');
         this.sfx('miss', 0.5);
       }
     }
@@ -879,7 +891,18 @@ class Ritmo extends Mg {
     plate(g, sx, 180, 60, 70, 3, '#ffffff', '#e4e4dc', 'rgba(0,0,0,0.25)');
     g.fillStyle = '#a7adbd';
     for (let k = 0; k < 4; k++) g.fillRect(sx + 8, 192 + k * 12, k === 3 ? 24 : 44, 4);
-    text(g, `${this.hits}/${this.need} cópias`, 320, 292, 22, '#fff', 'center', 700);
+    if (this.endless) {
+      // papo: a barra do tempo de conversa (a mesma que o time vê em cima do chefe)
+      const left = Number((this.opts.left as (() => number) | undefined)?.() ?? 0);
+      const max = Math.max(1, Number((this.opts.max as (() => number) | undefined)?.() ?? 1));
+      const f = clamp(left / max, 0, 1);
+      inset(g, 160, 60, 320, 22, 11);
+      rr(g, 163, 63, Math.max(0, 314 * f), 16, 8);
+      g.fillStyle = left < 4 ? '#ff6b6b' : '#3ddc97';
+      g.fill();
+      text(g, `💬 ${Math.ceil(left)} s de papo`, 320, 104, 18, left < 4 ? '#ff6b6b' : '#fff', 'center', 800);
+      text(g, `${this.hits} acertos`, 320, 292, 22, '#fff', 'center', 700);
+    } else text(g, `${this.hits}/${this.need} cópias`, 320, 292, 22, '#fff', 'center', 700);
     // bandeja de saída
     for (let k = 0; k < this.hits && k < 10; k++) {
       g.fillStyle = '#f2f2ea';
@@ -903,11 +926,26 @@ class Sintonizar extends Mg {
   private signal() {
     return clamp(1 - Math.abs(this.f - this.target) / 25, 0, 1);
   }
-  prog(): [number, number] {
+  /** Pôster a dois (v0.12): sem fim — o alvo anda (o pôster escorrega) e o jogo fica sabendo se você está segurando. */
+  private onSig = false;
+  prog(): [number, number] | null {
+    if (this.opts.endless) return null;
     return [Math.round(clamp(this.hold / 0.8, 0, 1) * 8), 8];
+  }
+  liveHint() {
+    return this.opts.endless ? 'Segure a agulha em cima do sinal: enquanto estiver no verde, o pôster fica reto para o colega colar.' : '';
   }
   update(dt: number, io: MgIO) {
     this.f = clamp(this.f + io.dx * 0.12, 0, 100);
+    if (this.opts.endless) {
+      this.target = clamp(50 + Math.sin(this.t * 0.9) * 28 + Math.sin(this.t * 2.3) * 9, 5, 95);
+      const on = Math.abs(this.f - this.target) < 6;
+      if (on !== this.onSig) {
+        this.onSig = on;
+        (this.opts.onSignal as ((on: boolean) => void) | undefined)?.(on);
+      }
+      return;
+    }
     if (Math.abs(this.f - this.target) < 3) {
       this.hold += dt;
       if (this.hold > 0.8) {
@@ -973,7 +1011,8 @@ class Sintonizar extends Mg {
       g.fillStyle = lit ? (k > 8 ? '#3ddc97' : k > 4 ? '#ffd23f' : '#ff8a3d') : 'rgba(255,255,255,0.08)';
       g.fill();
     }
-    text(g, s > 0.85 ? '🎶 MÚSICA!' : s > 0.4 ? 'quase… um chiado' : 'chhhhh…', 320, 326, 24, '#fff', 'center', 700);
+    if (this.opts.endless) text(g, this.onSig ? '🖼 SEGURANDO RETO' : '⚠ o pôster está escorregando!', 320, 326, 24, this.onSig ? '#3ddc97' : '#ffb36b', 'center', 800);
+    else text(g, s > 0.85 ? '🎶 MÚSICA!' : s > 0.4 ? 'quase… um chiado' : 'chhhhh…', 320, 326, 24, '#fff', 'center', 700);
   }
 }
 
@@ -1129,17 +1168,30 @@ class Ponteiros extends Mg {
   private target = -Math.PI / 2 + Math.PI * (0.5 + Math.random());
   private grab = false;
   private near = false;
+  /** v0.12: banquinho sem ninguém segurando = alvo menor e o ponteiro tremendo (`opts.wobble()` > 1). */
+  private wob() {
+    const f = this.opts.wobble as (() => number) | undefined;
+    return f ? f() : 1;
+  }
+  private get zone() {
+    return 0.12 / this.wob();
+  }
+  liveHint() {
+    return this.wob() > 1.2 ? 'O banquinho balança sem ninguém segurando: o alvo fica menor e o ponteiro treme.' : '';
+  }
   update(_dt: number, io: MgIO) {
     if (io.click && Math.hypot(io.x - 320, io.y - 200) < 140) this.grab = true;
     const wasGrab = this.grab;
     if (!io.down) this.grab = false;
-    if (this.grab) this.a = Math.atan2(io.y - 200, io.x - 320);
+    if (this.grab) this.a = Math.atan2(io.y - 200, io.x - 320) + (this.wob() - 1) * Math.sin(this.t * 13) * 0.08;
     const d = Math.abs(Math.atan2(Math.sin(this.a - this.target), Math.cos(this.a - this.target)));
-    this.near = d < 0.12;
-    if (!this.grab && io.release && d < 0.12) {
+    const z = this.zone;
+    this.near = d < z;
+    if (!this.grab && io.release && d < z) {
       this.done = true;
       this.good(320 + Math.cos(this.target) * 128, 200 + Math.sin(this.target) * 128, '#3ddc97', 20);
-    } else if (io.release && d >= 0.12) {
+    } else if (io.release && d >= z) {
+      (this.opts.onSlip as (() => void) | undefined)?.();
       this.say('mais um pouco…', '#ffb36b');
       if (wasGrab) this.bad();
     }
@@ -1169,12 +1221,12 @@ class Ponteiros extends Mg {
     // alvo verde
     g.lineCap = 'round';
     g.beginPath();
-    g.arc(cx, cy, 109, this.target - 0.12, this.target + 0.12);
+    g.arc(cx, cy, 109, this.target - this.zone, this.target + this.zone);
     g.strokeStyle = rgba('#3ddc97', this.near ? 0.45 : 0.25);
     g.lineWidth = 20;
     g.stroke();
     g.beginPath();
-    g.arc(cx, cy, 109, this.target - 0.12, this.target + 0.12);
+    g.arc(cx, cy, 109, this.target - this.zone, this.target + this.zone);
     g.strokeStyle = this.near ? '#16b36e' : '#3ddc97';
     g.lineWidth = 9;
     g.stroke();
@@ -1213,13 +1265,22 @@ class Poster extends Mg {
     return [this.phase === 1 ? this.bubbles.filter((b) => b.ok).length : 0, 5];
   }
   liveHint() {
-    return this.phase === 0 ? 'Clique quando o pôster encaixar na moldura.' : 'Alise todas as bolhas clicando nelas antes do tempo acabar.';
+    return this.phase === 0 ? `Clique quando o pôster encaixar na moldura.${this.liveHintSway()}` : 'Alise todas as bolhas clicando nelas antes do tempo acabar.';
+  }
+  /** Quanto o pôster balança (v0.12: sem colega segurando, balança muito mais). */
+  private sway() {
+    const f = this.opts.sway as (() => number) | undefined;
+    return f ? f() : 1;
+  }
+  liveHintSway() {
+    return this.sway() > 1.5 ? ' Sem ninguém segurando, ele balança muito!' : '';
   }
   update(dt: number, io: MgIO) {
     if (this.phase === 0) {
       // o pôster segue o cursor, balançando (alinhar dá trabalho)
-      this.px = io.x + Math.sin(this.t * 3.1) * 14;
-      this.py = io.y + Math.cos(this.t * 2.3) * 10;
+      const k = this.sway();
+      this.px = io.x + Math.sin(this.t * 3.1) * 14 * k;
+      this.py = io.y + Math.cos(this.t * 2.3) * 10 * k;
       if (io.click) {
         if (Math.abs(this.px - 320) < 9 && Math.abs(this.py - 200) < 9) {
           this.phase = 1;

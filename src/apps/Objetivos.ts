@@ -37,8 +37,8 @@ function para(g: CanvasRenderingContext2D, s: string, x: number, y: number, w: n
 }
 
 /**
- * "Objetivos": a lista de FUN do dia (missão grande com as subtarefas, as pequenas e o papo). O HUD não mostra os
- * objetivos de FUN — só aqui, sentado. É janela proibida: o chefe vendo esta tela é como ver um jogo aberto.
+ * "Objetivos": a lista de FUN do dia (missão grande com as subtarefas, as pequenas e o papo). O detalhe (onde ir,
+ * como fazer) fica só aqui, sentado; o post-it do HUD resume depois que esta aba é lida. É janela proibida: o chefe vendo esta tela é como ver um jogo aberto.
  */
 export class Objetivos extends App {
   readonly id = 'objetivos' as const;

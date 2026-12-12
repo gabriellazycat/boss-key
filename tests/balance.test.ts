@@ -159,7 +159,9 @@ test('agenda: os compromissos cabem no dia de 5 min, com folga entre eles', () =
       // e ela quase não encolhe: no máximo 15 s a menos que o planejado
       assert.ok(long - Math.min(long, room) <= 15, `dia ${d + 1} (${solo ? 'solo' : 'multi'}): ausência longa encolheria de ${long} para ${room} s`);
       assert.ok(n >= 5 && n <= AGENDA.max, `dia ${d + 1}: ${n} compromissos`);
-      assert.ok(long >= AGENDA.longMin, `dia ${d + 1}: ausência longa de ${long} s`);
+      // v0.12: no multi as saídas são mais curtas (o papo abre as brechas que faltam), com piso próprio
+      const min = solo ? AGENDA.longMin : AGENDA.multiLongMin;
+      assert.ok(long >= min, `dia ${d + 1} (${solo ? 'solo' : 'multi'}): ausência longa de ${long} s`);
     }
   }
   for (const k of AGENDA.pool) assert.ok(AGENDA.label[k] && AGENDA.dur[k] >= 0, `compromisso ${k} sem rótulo/duração`);

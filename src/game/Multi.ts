@@ -226,21 +226,25 @@ export class Multi {
     if (name) w.ball.root.add(nameTag(name, color));
   }
 
-  setReady(v: boolean) {
-    this.lobby.setMeta({ ready: v, readyDay: this.g.dayIndex });
+  /** Trajeto atual (dia + fase): o pronto de um trajeto não vale no seguinte. */
+  private tripKey() {
+    return `${this.g.dayIndex}:${this.g.phase}`;
   }
-  /** Pronto para HOJE (o pronto de ontem ficava valendo para quem ainda não tinha chegado). */
+  setReady(v: boolean) {
+    this.lobby.setMeta({ ready: v, readyTrip: this.tripKey() });
+  }
+  /** Pronto para ESTE trajeto (o de ontem, ou do trajeto anterior, não vale). */
   isReady(m: Member) {
-    return m.ready && m.readyDay === this.g.dayIndex;
+    return m.ready && m.readyTrip === this.tripKey();
   }
   get ready() {
     const m = this.members.find((x) => x.id === this.self);
     return !!m && this.isReady(m);
   }
 
-  /** Host: todos prontos HOJE e dentro da cabine → contagem; alguém desmarcou ou saiu → cancela. */
+  /** Host: todos prontos neste trajeto e dentro da cabine → contagem; alguém desmarcou ou saiu → cancela. */
   checkReady() {
-    if (!this.isHost || this.playing || this.g.phase !== 'elevator' || !this.g.running) return;
+    if (!this.isHost || !this.g.running || !this.g.readyTripOpen()) return;
     const all = this.members.every((m) => this.isReady(m)) && this.g.teamInCabin();
     if (all && this.countdown < 0) {
       this.countdown = READY_COUNT;
@@ -352,10 +356,10 @@ export class Multi {
           if (r) g.applyRamal(r.w);
         }
         if (m.a.startsWith('p:')) {
-          // papo: "p:<chefia>:<segundos>"
+          // papo: "p:<chefia>:<segundos>" começa; "p:<chefia>:+1.5" / "-2.5" estica ou encurta (ritmo); "p:<chefia>:end" sai
           const r = this.remotes.get(from);
           const [, kind, secs] = m.a.split(':');
-          if (r) g.netTalk(r.w, kind, Number(secs) || 0);
+          if (r) g.netTalk(r.w, kind, secs);
         }
         if (m.a.startsWith('m:') || m.a.startsWith('sv:')) {
           const r = this.remotes.get(from);
@@ -523,6 +527,9 @@ export class Multi {
       case 'thunder':
         g.thunder(m.d);
         return;
+      case 'team':
+        g.teamNote(m.a, m.s, false);
+        return;
       case 'toast':
         g.hud.toastWorld(m.s);
         return;
@@ -569,6 +576,10 @@ export class Multi {
   }
   pop(w: Worker, k: PopKind, a: string, s = '') {
     if (this.isHost && w.remote) this.send(w.remote, { t: 'pop', k, a, s });
+  }
+  /** Aviso para o time todo (a missão voltou uma etapa e por quê). */
+  team(a: string, s: string) {
+    if (this.isHost) this.broadcast({ t: 'team', a, s });
   }
   /** Aviso curto só para o remoto `w`. */
   toast(w: Worker, s: string) {
@@ -721,7 +732,11 @@ export class Multi {
 
   private bossStates(): BossState[] {
     const g = this.g;
-    return [g.chefe, g.x9, g.dono].map((b) => [b.kind, b.ball.root.visible ? 1 : 0, q(b.ball.pos.x), q(b.ball.pos.z), qa(b.ball.yaw), b.ball.eye, b.flashlightOn ? 1 : 0, b.state, b.patrolling ? 1 : 0]);
+    return [g.chefe, g.x9, g.dono].map((b) => {
+      const left = b.talkW ? b.talkLeft : 0;
+      const by = b.talkW && left > 0 ? this.peerOf(b.talkW) : '';
+      return [b.kind, b.ball.root.visible ? 1 : 0, q(b.ball.pos.x), q(b.ball.pos.z), qa(b.ball.yaw), b.ball.eye, b.flashlightOn ? 1 : 0, b.state, b.patrolling ? 1 : 0, by ? Math.round(left * 10) : 0, by ? Math.round(b.talkMax * 10) : 0, by];
+    });
   }
 
   private eventState(): EventState {
@@ -841,6 +856,8 @@ export class Multi {
       if (boss.flashlightOn !== (b[6] === 1)) boss.setFlashlight(b[6] === 1);
       if (b[7]) boss.state = b[7] as typeof boss.state;
       boss.patrolling = b[8] === 1;
+      // papo: a barra que o time vê
+      boss.netTalk = b[9] ? { left: b[9] / 10, max: (b[10] ?? b[9]) / 10, who: this.workerOf(b[11] ?? '') } : null;
       ball.update(dt);
     }
     if (this.ev) g.applyEvents(this.ev, dt);

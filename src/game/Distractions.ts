@@ -43,13 +43,14 @@ export class Distractions {
     const P = this.g.office.P;
     switch (id) {
       case 'impressora':
-        return P.printer.clone().setX(P.printer.x - 1.0);
+        // a 1,6 m de onde se usa a impressora (o E do trabalho não pode cobrir o da diversão)
+        return P.printer.clone().setX(P.printer.x - 1.6);
       case 'radio':
-        return W(16.6, 21.3);
+        return W(26.4, 12.0);
       case 'ramal':
-        return W(12.4, 11.5);
+        return W(16.55, 12.4);
       case 'alarme':
-        return W(2.85, 4.75);
+        return W(22.05, 7.85);
     }
   }
 
@@ -107,7 +108,7 @@ export class Distractions {
       case 'radio':
         this.radioT = DISTRACT_FX.radio.on;
         this.startRadio();
-        lure(W(16.0, 21.4), DISTRACT_FX.radio.bossStay, 'noise', 'rádio');
+        lure(W(25.8, 12.1), DISTRACT_FX.radio.bossStay, 'noise', 'rádio');
         g.subtitle('[rádio da copa: 🎶 MÚSICA ALTA]', at);
         break;
       case 'ramal':
@@ -142,7 +143,7 @@ export class Distractions {
   // ------------------------------------------------------------------ som e luz
   private startRadio() {
     if (this.radioLoop) return;
-    this.radioLoop = this.g.audio.loop('video', W(16.6, 20.55, 0.7));
+    this.radioLoop = this.g.audio.loop('video', W(26.0, 11.35, 0.7));
     this.radioLoop?.setVol(1);
     this.g.office.setRadio(true);
   }
@@ -154,7 +155,7 @@ export class Distractions {
   }
   private startAlarm() {
     if (this.alarmLoop) return;
-    this.alarmLoop = this.g.audio.loop('alarm', W(10, 10, 2.5));
+    this.alarmLoop = this.g.audio.loop('alarm', W(15, 7.1, 2.5));
     this.alarmLoop?.setVol(1);
     this.g.office.setFireAlarm(true);
   }

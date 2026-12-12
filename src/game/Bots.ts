@@ -13,13 +13,13 @@ export class Bots {
   constructor(private g: Game) {
     const o = g.office;
     this.spots = [
-      { id: 'fofoca1', pos: W(9.1, 18.2), look: W(9.8, 18.6, 1), act: 'fofoca', busy: null },
-      { id: 'fofoca2', pos: W(10.9, 18.2), look: W(10.2, 18.6, 1), act: 'fofoca', busy: null },
-      { id: 'cafe', pos: W(4, 21.3), look: W(4, 22.4, 1.2), act: null, busy: null },
-      { id: 'bebedouro', pos: W(1, 20.7), look: W(0.4, 21.2, 1), act: null, busy: null },
-      { id: 'sofa', pos: o.couch.seat.clone(), look: W(15.5, 20.6, 1), act: 'soneca', busy: null, lie: true },
-      { id: 'maquina', pos: W(18.5, 20.7), look: W(19.5, 20.7, 1.2), act: 'maquina', busy: null },
-      { id: 'tv', pos: W(13.2, 21.6), look: W(15.5, 20.6, 1), act: 'soneca', busy: null },
+      { id: 'fofoca1', pos: W(23.8, 8.6), look: W(24.5, 8.6, 1), act: 'fofoca', busy: null },
+      { id: 'fofoca2', pos: W(25.2, 8.6), look: W(24.5, 8.6, 1), act: 'fofoca', busy: null },
+      { id: 'cafe', pos: W(25.0, 9.45), look: W(25.0, 10.55, 1.2), act: null, busy: null },
+      { id: 'bebedouro', pos: W(27.0, 4.15), look: W(27.55, 3.55, 1), act: null, busy: null },
+      { id: 'sofa', pos: o.couch.seat.clone(), look: W(25.25, 11.4, 1), act: 'soneca', busy: null, lie: true },
+      { id: 'maquina', pos: W(26.6, 12.3), look: W(27.5, 12.3, 1.2), act: 'maquina', busy: null },
+      { id: 'tv', pos: W(24.0, 12.7), look: W(25.25, 11.4, 1), act: 'soneca', busy: null },
     ];
   }
 

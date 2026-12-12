@@ -429,15 +429,20 @@ if ((import.meta.env.DEV || import.meta.env.VITE_PLAYTEST === '1') && location.s
     const doorLeaf = new Set<THREE.Object3D>();
     office.door.traverse((o) => doorLeaf.add(o));
     const targets: [string, THREE.Vector3][] = [
-      ['porta (centro)', office.P.bossDoor.clone().setY(1.3)],
-      ['porta (lado esq.)', office.P.bossDoor.clone().add(new THREE.Vector3(-0.6, 1.3, 0))],
-      ['porta (lado dir.)', office.P.bossDoor.clone().add(new THREE.Vector3(0.6, 1.3, 0))],
-      ['caminho +2 m', office.P.bossDoor.clone().add(new THREE.Vector3(0, 1.3, 2))],
+      // planta v0.12: de cada cadeira se vê a porta de vidro da sala e o corredor por onde o chefe vem
+      ['porta da sala (centro)', office.P.teamDoor.clone().setY(1.3)],
+      ['porta (lado esq.)', office.P.teamDoor.clone().add(new THREE.Vector3(-0.6, 1.3, 0))],
+      ['porta (lado dir.)', office.P.teamDoor.clone().add(new THREE.Vector3(0.6, 1.3, 0))],
+      ['corredor (elevador)', office.P.elevatorOut.clone().setY(1.4)],
     ];
+    // gente anda: o teste é da planta (móveis, paredes, monitores), não de quem passou na frente naquele quadro
+    const people = new Set<THREE.Object3D>();
+    for (const b of [...game.allWorkers.map((x) => x.ball), ...game.bosses.map((x) => x.ball)]) b.root.traverse((o) => people.add(o));
     const meshes: THREE.Object3D[] = [];
-    renderer.scene.traverse((o) => {
+    // só o que aparece na tela: uma malha "visível" dentro de um grupo escondido (o mascote) não tapa nada
+    renderer.scene.traverseVisible((o) => {
       const m = o as THREE.Mesh;
-      if (m.isMesh && m.visible && !doorLeaf.has(m) && !(m.material as THREE.Material).transparent) meshes.push(m);
+      if (m.isMesh && !doorLeaf.has(m) && !people.has(m) && !(m.material as THREE.Material).transparent) meshes.push(m);
     });
     const rows = office.desks.map((d) => {
       // quem senta nessa mesa não tapa a própria vista
@@ -459,7 +464,17 @@ if ((import.meta.env.DEV || import.meta.env.VITE_PLAYTEST === '1') && location.s
         ray.far = dist - 0.3;
         const hit = ray.intersectObjects(meshes, false).find((h) => !own.has(h.object));
         const at = hit ? hit.object.getWorldPosition(new THREE.Vector3()) : null;
-        const blocker = hit && at ? `${hit.object.name || (hit.object as THREE.Mesh).geometry?.type} em (${(at.x + MAP.ox).toFixed(1)}, ${(at.z + MAP.oz).toFixed(1)})` : '';
+        const owner = hit
+          ? [hit.object.parent, hit.object.parent?.parent]
+              .map((o) => {
+                if (!o || o === renderer.scene) return '';
+                const q = o.getWorldPosition(new THREE.Vector3());
+                return `${o.name || o.type}@${(q.x + MAP.ox).toFixed(1)},${(q.z + MAP.oz).toFixed(1)}/${o.children.length}`;
+              })
+              .filter(Boolean)
+              .join('<')
+          : '';
+        const blocker = hit && at ? `${hit.object.name || (hit.object as THREE.Mesh).geometry?.type}${owner ? ` (${owner})` : ''} em (${(at.x + MAP.ox).toFixed(1)}, ${(at.z + MAP.oz).toFixed(1)}, y ${hit.point.y.toFixed(2)})` : '';
         res[name] = !inFrame ? 'FORA DO QUADRO' : blocker ? `tapado (${blocker} a ${hit!.distance.toFixed(1)} m)` : 'ok';
       }
       return res;

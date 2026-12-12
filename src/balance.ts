@@ -316,7 +316,11 @@ export const INTRO = { talkFrom: 0, distractFrom: 0 };
 /** Casaco na cadeira: a mesa parece ocupada por `secs` s (o chefe não estranha a mesa vazia). */
 export const COAT = { secs: 60 };
 
-export const PAPO = { perTask: 8, max: 40, hitsPerTask: 4, min: 3, range: 2.6, missSus: 1.5 };
+/**
+ * Papo (v0.12: minigame de ritmo). O banco de trabalho dá o tempo inicial; no papo cada acerto soma `hitAdd` s e cada
+ * erro tira `missCut` s e dá `talkMissSus` de Suspeita. O papo nunca passa de `max` s pela frente.
+ */
+export const PAPO = { perTask: 8, max: 40, hitsPerTask: 4, min: 3, range: 2.6, missSus: 1.5, hitAdd: 1.5, missCut: 2.5, talkMissSus: 2 };
 
 // ------------------------------------------------------------------ lojinha
 /** Bolinha na cabeça: colega (+FUN e às vezes revida) ou chefe pelas costas. */
@@ -465,6 +469,9 @@ export const AGENDA = {
   longWindow: [0.3, 0.7] as const,
   longShrink: 5,
   longMin: 45,
+  /** Multi (v0.12): as saídas do chefe ficam mais curtas — o papo é o jeito do time abrir uma brecha quando quer. */
+  multiAway: 0.75,
+  multiLongMin: 35,
   dur: { ronda: 0, cafe: 20, almoco: 35, cliente: 0, telefone: 22, impressao: 14, almocoFora: 80, reuniaoAndar: 55, supervisao: 25 } as Record<AgendaKind, number>,
   label: {
     ronda: '👀 ronda pelo salão', cafe: '☕ café na copa', almoco: '🥪 almoço na copa', cliente: '🤝 reunião com cliente', telefone: '☎ telefonema (na sala)',
@@ -474,8 +481,10 @@ export const AGENDA = {
   readHold: 1,
 };
 /** Duração da ausência longa no dia `day` (solo: `SOLO.longBonus` s a mais). */
-export const longAway = (kind: AgendaKind, day: number, solo: boolean) =>
-  Math.max(AGENDA.longMin, AGENDA.dur[kind] - AGENDA.longShrink * day) + (solo ? SOLO.longBonus : 0);
+export const longAway = (kind: AgendaKind, day: number, solo: boolean) => {
+  const base = Math.max(AGENDA.longMin, AGENDA.dur[kind] - AGENDA.longShrink * day);
+  return solo ? base + SOLO.longBonus : Math.max(AGENDA.multiLongMin, Math.round(base * AGENDA.multiAway));
+};
 
 /**
  * Supervisão (v0.11, todo dia na agenda): o chefe para na mesa de um jogador e olha `watch` s. Acertos ≥ `goodRatio`
@@ -519,6 +528,10 @@ export const ITEMS = {
   aquario: {
     name: 'Aquário', icon: '🐠', pickHold: 0.6, speedOne: 0.38, speedTwo: 0.62,
     rope: 1.3, spring: 6, breakAt: 3.2, sloshSolo: 0.09, jerkFree: 3, sloshPerJerk: 0.03, calm: 0.05, splashNoise: 9,
+    /** v0.12: quem segura puxando para lados diferentes (direções a mais de ~70°) enche a água por segundo. */
+    sloshPull: 0.55, pullMinSpeed: 0.6, pullDot: 0.35,
+    /** Aquário grande (4 alças, 4+ jogadores): com menos de 2 nas alças ele quase não sai do lugar. */
+    bigScale: 1.45, bigSpeedFew: 0.2, bigSpeedHalf: 0.45,
   },
   passSpeed: 0.85,
   passNoise: 3,
@@ -541,9 +554,11 @@ export const BIG_MISSIONS: BigMissionId[] = ['grampeador', 'aquario', 'papel', '
 export const MISSIONS: Record<BigMissionId, { name: string; icon: string; family: MissionFamily; brief: string }> & {
   bigShare: number; smallFun: number; drawerNoise: number; gulaBonus: number;
   lanKills: (day: number, players: number) => number; clockGain: number; posters: number; salgadinhoPrice: number;
+  solo: BigMissionId[]; keys: (players: number) => number; parts: (players: number) => number; lockSync: number;
+  bigAquarium: number; clocks: (players: number) => number; lanDeath: number;
 } = {
   grampeador: { name: 'Roubar o grampeador', icon: '📎', family: 'roubo', brief: 'Meu <b>grampeador de ouro</b> está na minha escrivaninha. A chave extra… escondi muito bem.' },
-  relogio: { name: 'Adiantar o relógio', icon: '🕰', family: 'escritorio', brief: 'O <b>relógio do salão</b> é sagrado. Ninguém mexe no horário desta empresa.' },
+  relogio: { name: 'Adiantar o relógio', icon: '🕰', family: 'escritorio', brief: 'O <b>relógio do corredor</b> é sagrado. Ninguém mexe no horário desta empresa.' },
   lan: { name: 'Campeonato de Ball Ops', icon: '🎮', family: 'farra', brief: 'Ouvi falar de um tal <b>campeonato de joguinho</b>. Aqui NÃO.' },
   aquario: { name: 'Sequestrar o aquário', icon: '🐠', family: 'roubo', brief: 'O meu <b>aquário</b> fica na MINHA sala. Ninguém mexe no Nemo.' },
   posteres: { name: 'Colar pôsteres', icon: '🖼', family: 'escritorio', brief: 'Paredes <b>limpas</b>. Pôster aqui só o meu, "CHEFE DO MÊS".' },
@@ -559,6 +574,19 @@ export const MISSIONS: Record<BigMissionId, { name: string; icon: string; family
   clockGain: 30,
   posters: 4,
   salgadinhoPrice: 3.75,
+  /**
+   * v0.12 (missões do time): o solo é para testar — sorteia só as que funcionam sozinho. No multi a missão cresce com
+   * quem joga: chaves da gaveta e partes da senha = máx(2, N÷2); aquário grande (4 alças) e 2 relógios com 4+.
+   */
+  solo: ['relogio', 'posteres', 'grampeador'],
+  keys: (players: number) => (players <= 1 ? 1 : Math.max(2, Math.floor(players / 2))),
+  parts: (players: number) => (players <= 1 ? 1 : Math.max(2, Math.floor(players / 2))),
+  /** As chaves da gaveta têm que estar giradas ao mesmo tempo: cada uma volta sozinha depois desses segundos. */
+  lockSync: 4,
+  bigAquarium: 4,
+  clocks: (players: number) => (players >= 4 ? 2 : 1),
+  /** Campeonato: cair com a tela escondida (boneco parado na arena) tira esse tanto de abates do time. */
+  lanDeath: 1,
 };
 
 /**
@@ -603,8 +631,7 @@ export function survKinds(day: number, seed: number): SurvKind[] {
 export const JUMP = { v: 6.6, g: 18, air: 0.62 };
 
 /** Começo do dia no elevador (s). */
-/** `teamWait` (multi): s que a cabine espera quem falta depois do primeiro entrar (no hall e às 18h); quem não veio vai junto. */
-export const ELEVATOR = { time: 19, skipHold: 0.8, talkDelay: 0.5, teamWait: 30 };
+export const ELEVATOR = { time: 19, skipHold: 0.8, talkDelay: 0.5 };
 /** Fala geral do loop (v0.11: o 1º dia é sorteado; o chefe explica as regras, não o dia). Cada fala dura `t` s. */
 export const ELEVATOR_TALK: { t: number; say: string }[] = [
   { t: 1.8, say: 'Bom dia, time! Vou ser rápido.' },

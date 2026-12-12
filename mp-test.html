@@ -183,8 +183,14 @@
 
           // 2. o dia começa no hall (v0.8): cada um sobe pelo elevador; pronto lá em cima → portas abrem para todos
           await until('todos no hall', () => all.every((w) => w.game.running && (w.game.phase === 'lobby' || w.game.phase === 'elevator')), 10);
+          // subida: todos na cabine do hall e marcando PRONTO; a porta só fecha quando o último marca
           for (const w of all) if (w.game.phase === 'lobby') w.skipElevator();
-          await until('todos no elevador', () => all.every((w) => w.game.running && w.game.phase === 'elevator'), 10);
+          await until('todos na cabine do hall', () => all.every((w) => w.game.office.inLobbyCabin(w.game.player.ball.pos)), 10);
+          for (const w of all.slice(0, -1)) w.game.net.setReady(true);
+          await tick(1);
+          check('subida: sem todos prontos, a porta não fecha', all.every((w) => w.game.phase === 'lobby' && w.game.lobbyRide < 0), all.map((w) => `${w.game.phase} ${w.game.lobbyRide}`).join(' / '));
+          all[all.length - 1].game.net.setReady(true);
+          await until('todos no elevador', () => all.every((w) => w.game.running && w.game.phase === 'elevator'), 30);
           // todos menos um: a contagem não pode começar; o último marca: começa em todas as janelas
           for (const w of all.slice(0, -1)) w.game.net.setReady(true);
           await tick(1);
@@ -284,7 +290,7 @@
           // 6b2. v0.9: agenda e missão do dia iguais; item pego pelo convidado; distração do convidado
           const ags = all.map((w) => w.game.agenda.items.map((x) => `${x.kind}@${x.at}`).join(','));
           check('todos têm a mesma agenda do chefe', new Set(ags).size === 1 && ags[0].length > 0, ags[0]);
-          const mis = all.map((w) => `${w.game.missions.big}|${w.game.missions.keySpot}|${w.game.missions.locker}`);
+          const mis = all.map((w) => `${w.game.missions.big}|${w.game.missions.hide.join(',')}|${w.game.missions.n}`);
           check('todos têm a mesma missão do dia', new Set(mis).size === 1, mis.join(' / '));
           const hm = host.game.missions;
           // v0.11: o 1º dia é sorteado; a checagem de item precisa de uma missão com item (grampeador)
@@ -335,19 +341,105 @@
           gg.startTalk(gb);
           await until('chefe do host conversar com o convidado', () => hb.talkW === rwg, 5).catch(() => {});
           check('papo do convidado para o chefe do host', hb.talkW === rwg, `chefe ${hb.state} · conversando com ${hb.talkW?.name ?? 'ninguém'}`);
+          // v0.12: o papo é um minigame de ritmo e o time vê a barra (quem segura o chefe e quanto falta)
+          check('papo abre o minigame de ritmo no convidado', gg.minigame.kind === 'ritmo', `painel ${gg.minigame.kind}`);
+          const og = guests.find((x) => x.game !== gg);
+          if (og) {
+            const seesBar = () => og.game.bosses.find((b) => b.kind === hb.kind)?.netTalk?.who === og.game.net.workerOf(gg.net.self);
+            await until('outro convidado ver a barra do papo', seesBar, 5).catch(() => {});
+            check('o time vê quem segura o chefe no papo', seesBar(), `${og.game.bosses.find((b) => b.kind === hb.kind)?.netTalk?.left ?? 0} s`);
+          }
+          const l0 = hb.talkLeft;
+          gg['talkBeat'](true);
+          await until('acerto do convidado esticar o papo no host', () => hb.talkLeft > l0 + 0.8, 4).catch(() => {});
+          check('acerto no ritmo do convidado estica o papo', hb.talkLeft > l0 + 0.8, `${l0.toFixed(1)} → ${hb.talkLeft.toFixed(1)} s`);
+          gg.minigame.close(true);
+          await until('papo acabar no host', () => !hb.talkW, 4).catch(() => {});
+          check('sair do papo (Q) solta o chefe', !hb.talkW);
           const st0 = hm.step;
           if (hm.big === 'grampeador') {
             hm.step = 0;
             gg.missions.step = 0;
-            const i = hm.keySpot;
-            gg.player.ball.setPos(hm.spots[i].pos.x, hm.spots[i].pos.z);
-            await tick(0.4);
-            await wait(700);
-            gg.missions['request'](`m:found${i}`);
+            // v0.12: no multi são máx(2, N÷2) chaves; o convidado acha todas (uma por lugar)
+            for (const i of hm.hide) {
+              gg.player.ball.setPos(hm.spots[i].pos.x, hm.spots[i].pos.z);
+              await tick(0.4);
+              await wait(700);
+              gg.missions['request'](`m:found${i}`);
+              await until('host registrar a chave achada', () => hm.foundBy[hm.hide.indexOf(i)], 6).catch(() => {});
+            }
             await until('host avançar a missão pelo convidado', () => hm.step === 1 && gg.missions.step === 1, 6).catch(() => {});
-            check('convidado acha a chave e a missão avança para todos', hm.step === 1 && gg.missions.step === 1, `host ${hm.step} · convidado ${gg.missions.step}`);
+            check(`convidado acha as ${hm.hide.length} chaves e a missão avança para todos`, hm.step === 1 && gg.missions.step === 1, `host ${hm.step} · convidado ${gg.missions.step}`);
           } else check('convidado acha a chave e a missão avança para todos', true, `missão de hoje: ${hm.big} (pulado)`);
           hm.step = st0;
+
+          // 6b4. v0.12: missões do time — escala, partes da senha, chaves juntas, arena inteira, aviso do time
+          {
+            const hg = host.game;
+            const syncMission = async (id) => {
+              hm.roll(hg.dayIndex, [id]);
+              hg.net.syncShop();
+              await until(`plano da missão ${id} chegar`, () => guests.every((x) => x.game.missions.big === id && x.game.missions.hide.join() === hm.hide.join()), 6).catch(() => {});
+            };
+            const pieces = Math.max(2, Math.floor(hm.n / 2));
+            // papel: a senha em partes; cada um vê a sua e de quem é a outra
+            await syncMission('papel');
+            check('papel: senha em partes (máx(2, N÷2))', hm.hide.length === pieces && hm.code.length === 2 * pieces, `${hm.n} jogadores · ${hm.hide.length} partes · senha de ${hm.code.length} dígitos`);
+            const [pa, pb] = hm.hide;
+            hg.player.ball.setPos(hm.spots[pa].pos.x, hm.spots[pa].pos.z);
+            hm.hostAct(hg.player, `m:found${pa}`);
+            gg.player.ball.setPos(hm.spots[pb].pos.x, hm.spots[pb].pos.z);
+            await tick(0.4);
+            await wait(700);
+            gg.missions['request'](`m:found${pb}`);
+            await until('convidado ter a parte B', () => gg.missions.foundBy[1] === gg.player, 6).catch(() => {});
+            const deps = gg.missions.deps().join(' | ');
+            check('papel: o convidado vê só a parte dele e de quem é a outra', deps.includes(`você tem a parte B: <b>${hm.part(1)}</b>`) && deps.includes('a parte A está com') && !deps.includes(hm.part(0) + '</b>'), deps);
+            // grampeador: as chaves giram JUNTAS, uma pessoa por chave
+            await syncMission('grampeador');
+            check('grampeador: chaves = máx(2, N÷2)', hm.lockUntil.length === pieces, `${hm.lockUntil.length} chaves`);
+            for (const i of hm.hide) {
+              hg.player.ball.setPos(hm.spots[i].pos.x, hm.spots[i].pos.z);
+              hm.hostAct(hg.player, `m:found${i}`);
+            }
+            const drw = hm['drawer'];
+            const st = hg.office.P.bossDrawerStand; // de pé na frente da gaveta (a gaveta em si fica dentro da mesa do chefe)
+            hg.player.ball.setPos(st.x, st.z);
+            hm.hostAct(hg.player, 'm:lock0');
+            hm.hostAct(hg.player, 'm:lock1');
+            check('grampeador: uma pessoa sozinha não gira duas chaves', hm.step === 1 && !(hm.flags & 16), `giradas ${hm.lockUntil.filter((u) => u > hg.time).length}`);
+            gg['wasInBossRoom'] = true; // entrou com o chefe fora (com ele na sala, quem entra volta para o corredor)
+            gg.player.ball.setPos(st.x, st.z);
+            await tick(0.3);
+            await wait(500);
+            const rg = hg.net.workerOf(gg.net.self);
+            const dGuest = rg ? rg.ball.pos.distanceTo(drw) : -1;            hm.hostAct(hg.player, 'm:lock0');
+            gg.missions['request']('m:lock1');
+            await until('gaveta abrir com as duas chaves', () => (hm.flags & 16) > 0, 4).catch(() => {});
+            check('grampeador: duas pessoas giram juntas e a gaveta abre', (hm.flags & 16) > 0, `quem girou: ${hm.lockBy.map((w) => w?.name ?? '-').join(', ')} (até ${hm.lockUntil.map((u) => (u - hg.time).toFixed(1)).join('/')} s, passo ${hm.step}, flags ${hm.flags}) · convidado a ${dGuest.toFixed(1)} m da gaveta no host (${gg.player.ball.pos.distanceTo(drw).toFixed(1)} m na tela dele, modo ${gg.pc.mode}) · demitido=${rg?.fired}`);
+            // campeonato: abate só conta com o time inteiro na arena
+            await syncMission('lan');
+            const c0 = hm.count;
+            hm.hostAct(hg.player, 'm:kill');
+            check('LAN: abate não conta sem o time todo na arena', hm.count === c0, `abates ${c0} → ${hm.count}`);
+            // aquário: aviso do time quando o chefe acha largado (todo mundo fica sabendo e por quê)
+            let note = '';
+            const orig = gg.teamNote.bind(gg);
+            gg.teamNote = (a, s, b) => {
+              note = `${a} — ${s}`;
+              orig(a, s, b);
+            };
+            await syncMission('aquario');
+            check('aquário: 4 alças com 4+ jogadores, 2 com menos', hm.handles === (hm.n >= 4 ? 4 : 2), `${hm.n} jogadores · ${hm.handles} alças`);
+            const aq = hg.items.get('aqua');
+            aq.status = 'rest';
+            aq.pos.set(aq.home.x + 3, 0, aq.home.z + 3);
+            aq.lastHolder = hg.player;
+            hm['onEvidence'](aq, hg.player);
+            await until('aviso do time chegar no convidado', () => note.length > 0, 5).catch(() => {});
+            check('regressão da missão avisa o time todo com o motivo', note.includes('AQUÁRIO') && note.includes(hg.player.name), note);
+            gg.teamNote = orig;
+          }
 
           // 6c. carteira por jogador (v0.11): o vale é de quem trabalhou; item pessoal só para quem comprou, do time para todos
           host.game.shop.wallet = 50;

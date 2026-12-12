@@ -107,6 +107,7 @@ async function soak(seed) {
     const q = `?n=${n}&days=${days}&seed=${seed}${flag('noprov') ? '&noprov' : ''}${flag('trace') ? '&trace' : ''}${arg('maxsim') ? `&maxsim=${arg('maxsim')}` : ''}${arg('names') ? `&names=${encodeURIComponent(arg('names'))}` : ''}&auto`;
     await page.goto(`${url}mp-soak.html${q}`, { timeout: 90000 });
     let last = '';
+    let lastLog = Date.now();
     const t0 = Date.now();
     const budget = Number(arg('timeout', days * 15 + 10)) * 60000;
     for (;;) {
@@ -114,7 +115,13 @@ async function soak(seed) {
       if (done) break;
       if (Date.now() - t0 > budget) throw new Error(`tempo esgotado (${Math.round(budget / 60000)} min)`);
       const st = await page.locator('#status').innerText().catch(() => '');
-      if (st && st !== last && Date.now() % 30000 < 5000) log(`  s${seed}: ${st}`);
+      // a página nunca começou (ex.: script do diretor faltando na cópia --root): falha já, com os erros, em vez de esperar o orçamento todo
+      if (!st && Date.now() - t0 > 120000) throw new Error(`a página não começou em 2 min: ${[...new Set(errs)].slice(0, 5).join(' · ') || 'sem erros no console'}`);
+      // status a cada minuto mesmo parado (um status que nunca muda é o sinal de travamento)
+      if (st && (st !== last ? Date.now() % 30000 < 5000 : Date.now() - lastLog > 60000)) {
+        log(`  s${seed}: ${st}${st === last ? ' (parado)' : ''}`);
+        lastLog = Date.now();
+      }
       last = st;
       await new Promise((r) => setTimeout(r, 5000));
     }

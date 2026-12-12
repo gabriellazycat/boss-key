@@ -198,12 +198,15 @@ function hook(x) {
     wrap(g, 'onCountdown', (orig, s) => {
       if (s > 0) {
         const bad = [];
+        // o trajeto da contagem: subir (phase lobby, cabine do térreo) ou abrir no 12º (phase elevator)
+        const trip = g.phase;
+        const inCab = trip === 'lobby' ? (p) => g.office.inLobbyCabin(p) : (p) => g.office.inElevator(p);
         for (const o of wins) {
-          if (o.g.dayIndex !== g.dayIndex || phaseOf(o) !== 'elevator') bad.push(`${o.label} está em ${phaseOf(o)} (dia ${o.g.dayIndex + 1})`);
+          if (o.g.dayIndex !== g.dayIndex || phaseOf(o) !== trip) bad.push(`${o.label} está em ${phaseOf(o)} (dia ${o.g.dayIndex + 1})`);
           const rw = workerIn(x, o);
-          if (rw && !g.office.inElevator(rw.ball.pos)) bad.push(`${o.label} fora da cabine (visto em ${xz(rw.ball.pos)})`);
-          const entered = enteredAt[o.i][`${o.g.dayIndex}:elevator`];
-          if (entered === undefined || readyAt[o.i] < entered) bad.push(`${o.label} com "pronto" de antes de entrar no elevador hoje`);
+          if (rw && !inCab(rw.ball.pos)) bad.push(`${o.label} fora da cabine (visto em ${xz(rw.ball.pos)})`);
+          const entered = enteredAt[o.i][`${o.g.dayIndex}:${trip}`];
+          if (entered === undefined || readyAt[o.i] < entered) bad.push(`${o.label} com "pronto" de antes de entrar no ${trip === 'lobby' ? 'hall' : 'elevador'} hoje`);
         }
         if (bad.length) violate('contagem-com-todos', x.label, bad.join(' · '));
         else note('contagem começou com todos na cabine');
@@ -537,7 +540,7 @@ function director() {
   // (bug 4) impressora: trava aos 40 s; o convidado A desatola enquanto o alarme chama o chefe
   if (h.time > 40 && free(A) && once('impressora')) {
     h.jamPrinter('teste do robô: destrave');
-    const front = { x: P.printer.x, z: P.printer.z - 0.8 };
+    const front = { x: P.printer.x, z: P.printer.z + 0.8 }; // v0.12: a impressora fica na parede norte do corredor, a frente é +z
     errand(A, 'desatolar a impressora com o chefe vindo', [
       stand(A),
       walk(A, front, 0.4),
