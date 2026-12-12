@@ -1,110 +1,76 @@
-# BOSS KEY — Slack Off Together
+# BOSS KEY: Slack Off Together
 
-> Você não trabalha, você finge que trabalha.
+> You don't work. You pretend to work.
 
-Stealth de escritório no navegador: você é uma bola com olhos que quer enrolar o dia inteiro (jogar, ver vídeo, pescar, comer, jogar papel no lixo) sem o chefe perceber. Ouça a **porta** e os **passos**, aperte **ESPAÇO** (ALT-TAB) no último segundo e ganhe um **CLUTCH!**
+A first-person office stealth game for 1 to 6 players, written in **TypeScript + Three.js**. Goof off all day without the boss noticing: listen for the door and the footsteps, then hit **SPACE** to swap your game for a spreadsheet in time. It runs in the browser, and as an Electron app with Steam multiplayer.
 
-Feito em **Three.js + TypeScript + Vite**. Arte procedural e áudio 100% sintetizado (Web Audio) — sem assets de terceiros.
+![The lobby, where the team meets before the day starts](docs/img/lobby.jpg)
 
-## Rodar
+| The office | The boss on patrol |
+|---|---|
+| ![Open-plan office with desks and coworkers](docs/img/office.jpg) | ![The boss leaving his room](docs/img/boss-patrol.jpg) |
+
+**Status:** in development, not released. The game text, code comments and internal docs are in Portuguese ([README em português](README.pt-BR.md)). Solo project, built with an AI-assisted workflow (Claude Code).
+
+## Run it
+
+Requires Node 24 (the tests run TypeScript directly).
 
 ```bash
 npm install
-npm run dev
+npm run dev      # http://localhost:5173
 ```
 
-Abra <http://localhost:5173>. Build de produção: `npm run build` (saída em `dist/`).
+**Multiplayer without Steam:** open two tabs, choose *Criar sala* (create room) in one, and *Entrar com código* (join with code) in the other.
 
-## Controles
+Controls: **WASD** and mouse to move and look, **click / E** to interact, **SPACE** to hide your screen, **TAB** for help.
 
-| Andando | | Sentado no PC | |
-|---|---|---|---|
-| WASD / mouse | andar / olhar (clique para travar o cursor) | Mire e clique no monitor | abrir apps / jogar |
-| **Clique no seu PC** | sentar | **ESPAÇO** | ALT-TAB (planilha ↔ jogo) |
-| **E no monte de papel** | pegar bolinha (até 3 na mão) | **T** | atender o telefone |
-| **E perto do telefone** | atender o chefe | app **Trabalho** | tarefas de PC (totais, e-mails, slides) |
-| No elevador: segure **ESPAÇO** | pular a subida (do 2º dia em diante) | **F** na reunião | concordar no ritmo |
-| CLIQUE / E | interagir (café, sofá, cadeira, máquina, fofoca, cabine do banheiro…) | **F** | planilha no ritmo (baixa Suspeita) |
-| Botão direito (segure/solte) | arremessar papel em qualquer lixeira/cesta | Sentado: clique no monte / telefone | pegar bolinha / atender (silhueta branca) |
-| SHIFT | andar com cuidado (não derrama café) | G / C | lanche / limpar migalhas |
-| ESPAÇO | pulinho | H | fones de ouvido |
-| Fantasma: ENTER | acelerar o tempo | Mouse (sentado) | girar na cadeira; a mira é o cursor da tela |
-| ESC / P | pausa | E | levantar |
+## How it works
 
-## Novidades da v0.4
-
-- **Elevador**: todo dia começa com o time subindo até o 12º andar (música de elevador, display de andar, espelho e um painel com meta, evento e desafios do dia). A porta abre e o expediente começa; do 2º dia em diante dá para pular segurando ESPAÇO. Os botões da cabine têm reações bobas (e um alarme que assusta todo mundo).
-- **Suspeita que só cai trabalhando**: ela sobe sozinha o dia todo. A planilha rende cada vez menos; CLUTCH e ficar parado não baixam mais.
-- **Telefone do chefe e tarefas dinâmicas**: quanto mais diversão, mais o telefone toca (até 2 tarefas de uma vez perto da meta). Relatório, assinatura de colega, galão do bebedouro, impressora travada, café "do jeito dele", puzzles no app Trabalho (totais, e-mails, slides) e reunião relâmpago no viva-voz. Errou puzzle ou estourou o prazo = Suspeita e conferência.
-- **X9 na segunda**: fica na sala e sai em rondas normais; num dia sorteado (evento "Ronda do X9") ele anda pelo escritório por ~70–100 s e faz pausas de café e banheiro (só dá para saber pelo som e pela caneca/rolo de papel na mão dele).
-- **Papel físico**: monte de bolinhas ao lado do PC, até 3 na mão, as erradas ficam no chão para recolher; mira nova com arco legível e anel no ponto de queda.
-- **Bonk**: bolinha na cabeça de colega (às vezes ele revida) ou do chefe pelas costas (ele vai investigar).
-- **Desafios do dia** (2 por dia) e **lojinha do almoxarifado** entre os dias, com Vale-Diversão: monte maior, dobradiça barulhenta, planta, retrovisor no monitor, pantufas e post-it "Em reunião".
-- **Escritório vivo**: luz que acompanha o dia (manhã fria → fim de tarde dourado → 18h roxo), clima por dia (chuva com raios na quinta, o raio derruba a luz), pombos no parapeito, nuvens, avião, prédios acendendo à tarde, mesas com a cara de cada colega e bagunça de escritório.
-- **Patinhas em 1ª pessoa**, **HUD de papelaria** (post-its, carimbo, marca-texto, relatório em memorando), **tela que reage ao perigo** (vinheta da Suspeita, susto na porta, linhas de velocidade), **colegas expressivos** (balões, olhar para o telefone, dancinha da meta) e **contorno** no que dá para usar.
-- Correções: cadeiras com o encosto certo (e giram quando você espia), geladeira encostada na parede, cozinha arrumada, bolinha não bate mais em "parede invisível" acima de mesas.
-
-## O que tem desde a v0.3 (solo)
-
-- **Tudo em primeira pessoa**: você vê pelos olhos da sua bola — andando, sentado, na cadeira, deitado no sofá, espiando pela fresta da cabine do banheiro e até sendo demitido. O que você carrega (café, relatório, bolinha de papel) aparece na mão.
-- **Ande livre pelo escritório**: o dia começa em pé; você só senta quando clica no seu PC.
-- **Sala de descompressão** com diversões "físicas": soneca no sofá, corrida de cadeira de rodinha, máquina de lanche; **fofoca** com colegas na cozinha. Se o chefe te **ver** na farra = flagrante.
-- **Perseguição**: se o chefe te vê na farra, ele **corre atrás de você**. Sente na sua mesa a tempo (escapa por um triz) ou **esconda-se na cabine do banheiro** para despistá-lo.
-- **Escritório**: mesa de reunião no meio do salão; banheiros fundos com porta de abrir, cabine com privada, bancada com pias e espelho de verdade (reflete a cena).
-- **Colegas vivos**: os bots trabalham, jogam no PC, levantam para café/sofá e voltam correndo quando a porta range (às vezes tarde demais).
-- **Visual estilo PEAK**: sol entrando pelos janelões com feixes de luz e poeira, céu e cidade lá fora, forro de ripas e varal de luzinhas, oclusão de ambiente (GTAO), grade de cor quente, personagens com shading toon, contorno, sobrancelhas, bochechas e acessórios próprios. Chefe de terno e topete, X9 de boné-hélice, Dono de cartola.
-- **Semana de 5 dias** (Seg–Sex) com eventos: X9 e boas-vindas · impressora travada · auditoria · blecaute com lanterna · pizza de sexta + **O Dono**.
-- **Chefe com FSM** (porta → ronda → suspeito/investigar → CheckScreen → retorno), visão em cone, audição por raio, Instinto + ronda de relógio, aviso mínimo garantido; agora também patrulha a sala de descompressão.
-- **CheckScreen + Clutch** (0,35 s): câmera lenta, flash, confete e espiada automática no chefe.
-- **BossOS no monitor**: Planilha no ritmo, Ball Ops, Pesca Zen, ClipClop.
-- Café com derramamento, relatórios, calor, tédio, inspeção geral, fantasma, advertências, esbarrões no chefe.
-- Áudio 100% sintetizado (porta, passos 3D, ronco, fofoca, rodinhas, música lounge), HUD com barra de Suspeita e mira; menus com mascote.
-
-Os números do jogo vivem em [`src/balance.ts`](src/balance.ts) (espelho da tabela mestra do GDD §14).
-
-## Estrutura
-
-```
-src/
-  balance.ts        tabela mestra
-  core/             Renderer (bloom + passe final), Audio (síntese), Input, Juice (tremor, câmera lenta, partículas)
-  world/            Office (planta B1 procedural), Nav (A*), texturas procedurais
-  entities/Ball.ts  bola com olhos, squash/stretch, acessórios
-  game/             Game (dia/semana/jogador/eventos), Boss (FSM), Worker
-  apps/             BossOS + minigames do monitor
-  ui/               HUD e telas
-docs/               GDD, TDD, ASSETS
+```mermaid
+flowchart LR
+  Game["Game loop<br/>day, boss AI, missions"] <--> Multi["Multi<br/>replication"]
+  Multi <--> Protocol["Protocol<br/>typed messages"]
+  Protocol <--> T{{"Transport + Lobby<br/>interfaces"}}
+  T --- Local["LocalLobby<br/>BroadcastChannel"]
+  T --- Steam["SteamLobby<br/>Electron bridge, Steam P2P"]
 ```
 
-## Debug
+**One network interface, two backends.** The game only sees the `Lobby` and `Transport` interfaces. In the browser, rooms run over `BroadcastChannel`, so multiplayer can be developed and tested with no Steam client. On desktop, the same calls go through an Electron bridge to Steam P2P.
 
-`http://localhost:5173/?debug` expõe `game`, `step(segundos)`, `key(code)`, `click(x, y)`, `quickstart(dia)`, `tp(x, z, yaw)`, `cam(...)` e `fakeLock()` no console.
+**The host decides the shared world.** The boss, the clock, the day's events, missions, items and purchases live on the host. Clients ask, and the host validates and answers. Each player simulates their own movement and meters, so input never waits for the network.
 
-## Multiplayer (v0.5)
+**Small, smooth updates.** Clients send their state 20 times per second and the host sends snapshots at 15 Hz. Positions are rounded to centimetres and angles to milliradians. Remote players are drawn 100 ms in the past, interpolated between received states. Events use reliable delivery; state that gets replaced anyway does not. Every state carries its day number, so late packets from yesterday are dropped.
 
-**No navegador (teste rápido):** abra duas abas em <http://localhost:5173>. Numa, **Criar sala**; na outra, **Entrar com código** com o código que aparece no painel do elevador. Aperte **E** no painel de botões do elevador para marcar **PRONTO**; quando todos estiverem prontos, as portas abrem em 5 s.
+**Boss AI.** A state machine (patrol, suspicious, checking screens, chasing and so on) with a vision cone, hearing, and A* pathfinding on a 0.5 m grid with line-of-sight smoothing.
 
-**Com um amigo pela Steam (Spacewar, AppID 480):**
-1. `npm run dist:win` gera `release/BOSS KEY-win.zip`; mande o zip.
-2. Os dois com a Steam aberta e logada. Descompacte e abra `BOSS KEY.exe` (a Steam mostra "jogando Spacewar" — é normal).
-3. Quem hospeda clica **Criar sala** e convida pelo **Shift+Tab** (ou passa o código). O amigo aparece no elevador.
-4. O Windows SmartScreen pode avisar (exe não assinado): **Mais informações → Executar assim mesmo**.
+**Generated content.** The office and its textures are built in code, and all audio is synthesized with Web Audio.
 
-Detalhes técnicos: `docs/TDD.md` §5.
+### Known trade-offs
 
-## Testes
+- **No cheat protection.** The host trusts the meters each client reports. That is fine for a co-op game among friends, and wrong for a competitive one.
+- **No host migration.** If the host leaves, the session ends.
+- **`src/game/Game.ts` is too big** (over 4,000 lines). It grew with the prototype; the next step is to split the day flow from the player interactions.
 
-| Comando | O que faz |
+## Where to look
+
+| Path | What is there |
 |---|---|
-| `npm test` | Regras do balanço e os números do GDD (< 1 s). |
-| `npm run checks` | Alcance de cada objeto, escolha do E, visão das mesas e o hall (~2 min). |
-| `npm run tour` | Prints dos momentos principais em `tools/playtest/out/tour/` (~1 min). |
-| `npm run mptest` | Checagem do multiplayer local sem janela (~1 min). |
-| `npm run playtest` | Robôs jogando runs inteiras e relatório de diversão (20 min–2 h). |
-| `npm run verify` | Tudo o que é rápido, em sequência (~6 min). |
+| `src/net/` | Message types, codec, and the two lobby/transport backends |
+| `src/game/Multi.ts` | Replication, interpolation and host-side handling of requests |
+| `src/game/Boss.ts` | Boss state machine and senses |
+| `src/world/Nav.ts` | Pathfinding |
+| `src/core/liveTexture.ts` | Fix for a canvas-upload stall that froze frames for about 20 ms |
+| `src/balance.ts` | Every gameplay number in one place |
 
-Teste com pessoas: veja `docs/TESTE_COM_PESSOAS.md`. No fim da run, **Salvar relatório** baixa um `.json` com os dias.
+## Tests
 
-## Próximos passos
+| Command | What it checks |
+|---|---|
+| `npm test` | Game balance rules, message codec, and the join, leave and delivery rules of both room types. The Steam bridge is faked in memory. |
+| `npm run typecheck` | Strict TypeScript |
+| `npm run mptest` | Real multiplayer sessions in headless Chrome, with several players in one page |
+| `npm run mpsoak` | Bots play full days while a judge compares every client with the host |
+| `npm run tour` | Screenshots of the key moments |
 
-Traição, voz por proximidade, minigames compartilhados (pebolim 1×1), replay do melhor momento.
+CI runs the type check, `npm test` and the production build. The Chrome-based checks run locally.
